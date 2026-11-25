@@ -8,12 +8,12 @@ not served to the browser.
 ## Current source
 
 - Repository: cu-viewer.
-- Source commit: `9f9a1c75579293d85af4e3dcc986affb480939ad` on `feature/cu-analyze-view`.
+- Source commit: `98a7cd09cb9e98359d9b27b67ef23bd096037f30` on `feature/cu-analyze-view`.
 - Frontend package version: `0.0.0` (local preview source, not a published npm dependency).
-- Build command: `npm run build:viewer`, using Node.js 24.22.1 and the committed npm lockfile in an isolated build.
-- Imported on: 2026-11-20.
+- Build command: `npm run build:viewer`, using Node.js 22.23.5 and the unchanged npm lockfile.
+- Imported on: 2026-11-25.
 - Payload: 229 plain files, including the root licenses.
-- Payload index SHA-256: `fe0b393821a993a4a144107ebf4c6771ef2205775d128f39b5173fc844c9dbbb`.
+- Payload index SHA-256: `cef58d5acadf861049fc930d85560477837b228e2d371cde4d8101e1b0cbcc0d`.
 - Index format: UTF-8 entries sorted by relative POSIX path, each containing the path, NUL, lowercase file SHA-256 and LF. Only served payload files are included, not this README or Go source.
 
 This local preview includes the header-free shell, pointer-transparent temporary
@@ -31,6 +31,9 @@ page expansion settings. Info replaces Metadata with a read-only hierarchy of
 returned metadata, usage, infos and warnings, including group expansion settings
 and compact token-count summaries. Message values wrap after semicolons and
 keep the separators and original JSON.
+
+Signatures has no static instructional footer. Signature previews, source page
+numbers, click-to-locate navigation and the `No source region` status remain.
 
 Result uses one paged JSON tree for all input sizes, retaining node expansion,
 collection pages and scroll across Tab/content changes in the same response.
