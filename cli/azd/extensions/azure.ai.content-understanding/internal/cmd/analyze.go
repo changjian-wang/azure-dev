@@ -4,6 +4,8 @@
 package cmd
 
 import (
+	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -12,10 +14,13 @@ import (
 	"azure.ai.content-understanding/internal/config"
 	"azure.ai.content-understanding/internal/cuclient"
 	"azure.ai.content-understanding/internal/exterrors"
+	"azure.ai.content-understanding/internal/preview"
 	"azure.ai.content-understanding/internal/viewer"
 
 	"github.com/azure/azure-dev/cli/azd/pkg/azdext"
+	"github.com/fatih/color"
 	"github.com/spf13/cobra"
+	"golang.org/x/term"
 )
 
 type analyzeOptions struct {
@@ -28,6 +33,7 @@ type analyzeOptions struct {
 	usage       bool
 	dryRun      bool
 	yes         bool
+	pretty      bool
 	view        bool
 }
 
@@ -40,6 +46,9 @@ func newAnalyzeCommand(
 		Long: "Analyze local files, directories, or HTTPS URLs using Microsoft Entra authentication.\n\n" +
 			"Uses prebuilt-layout when no analyzer is specified or configured.\n" +
 			"Results use YAML front matter and Markdown by default. Batches save source-relative result files.\n" +
+			"Single-result terminal output is pretty by default, including when redirected.\n" +
+			"Use --pretty=false for original content. Do not specify --pretty when saving results.\n" +
+			"--llm-input is removed: use --output markdown or json. --output none is no longer supported.\n" +
 			"Use --output json for complete JSON, or --dry-run to inspect the plan without service calls.\n" +
 			"Use --view for one local PDF or supported image. The browser uses the complete response, " +
 			"independently of output format. For PDFs, an adjacent <PDF>.labels.json is loaded automatically. " +
@@ -60,8 +69,11 @@ func newAnalyzeCommand(
   azd ai cu analyze --source ./documents --pattern '*.pdf' --recursive --output-dir ./results
     Analyze matching PDF files recursively and preserve their relative paths.
 
-  azd ai cu analyze invoice.pdf --llm-input --output-file invoice.md
+  azd ai cu analyze invoice.pdf --output markdown --output-file invoice.md
     Save YAML front matter and Markdown for generative AI model input.
+
+  azd ai cu analyze invoice.pdf --pretty
+    Pretty-print Markdown and tables in the terminal; wide tables use labeled cards.
 
   azd ai cu analyze invoice.pdf --analyzer prebuilt-invoice --view
     Analyze and view a local file; compare an adjacent invoice.pdf.labels.json when present.`,
@@ -82,9 +94,10 @@ func newAnalyzeCommand(
 	flags.StringVar(&options.service.APIVersion, "api-version", "",
 		"CU API version (default: resolved setting or 2025-11-01)")
 	flags.BoolVarP(&options.inline, "inline", "i", false, "Use preview inline analysis; never falls back to async")
-	flags.BoolVar(&options.usage, "usage", false, "Include usage metadata in streamed results or per-input summaries")
-	flags.BoolVar(&options.output.LLMInput, "llm-input", true,
-		"Render YAML front matter and Markdown; set false for complete JSON; true conflicts with --output json")
+	flags.BoolVar(&options.usage, "usage", false,
+		"Include usage in Markdown front matter, JSON output, summaries, and reports")
+	flags.BoolVarP(&options.pretty, "pretty", "p", true,
+		"Pretty-print terminal output; false keeps original content; do not specify when saving results")
 	flags.StringVar(&options.output.File, "output-file", "", "Save one result to this file")
 	flags.StringVarP(&options.output.Directory, "output-dir", "d", "", "Save source-relative result files in this directory")
 	flags.StringVar(&options.output.Existing, "on-existing", "",
@@ -97,8 +110,8 @@ func newAnalyzeCommand(
 	flags.BoolVar(&options.view, "view", false,
 		"Open one local PDF or supported image in the browser; keep the viewer running until Ctrl+C")
 	return azdext.RegisterFlagOptions(cmd, azdext.FlagOptions{
-		Name: "output", AllowedValues: []string{"default", "json", "none"},
-		Usage: "Output format: default (text for LLM input, otherwise JSON), json (complete response), or none",
+		Name: "output", AllowedValues: []string{"default", "markdown", "json"},
+		Usage: "Result format: default or markdown (YAML front matter and Markdown), json (complete response)",
 	})
 }
 
@@ -110,13 +123,24 @@ func runAnalyzeCommand(
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if extCtx.OutputFormat == "json" {
-		if cmd.Flags().Changed("llm-input") && options.output.LLMInput {
-			return commandError("conflicting_analyze_options",
-				"--output json cannot be combined with --llm-input=true.",
-				"Omit --llm-input to return complete JSON, or omit --output json to render LLM input.")
-		}
+	switch extCtx.OutputFormat {
+	case "default", "markdown":
+		options.output.LLMInput = true
+	case "json":
 		options.output.LLMInput = false
+	default:
+		return commandError("invalid_output_format", "Unsupported analyze output format: "+extCtx.OutputFormat+".",
+			"Use --output default, markdown, or json; none is no longer supported.")
+	}
+	for _, name := range []string{"output-file", "output-dir"} {
+		if cmd.Flags().Changed(name) {
+			if cmd.Flags().Changed("pretty") {
+				return commandError("conflicting_analyze_options",
+					"--pretty is not applicable with --"+name+", even when false.",
+					"Remove --pretty to save results, or remove --"+name+" to preview terminal content.")
+			}
+			options.pretty = false
+		}
 	}
 	if options.dryRun && options.yes {
 		return commandError("dry_run_confirmation",
@@ -163,6 +187,15 @@ func runAnalyzeCommand(
 	plan, err := analysis.PlanOutputs(inputs, options.output)
 	if err != nil {
 		return err
+	}
+	if !options.dryRun && len(plan.Outputs) > 1 {
+		if cmd.Flags().Changed("pretty") {
+			return commandError("conflicting_analyze_options",
+				"--pretty is not applicable when saving batch results, even when false.",
+				"Remove --pretty to save batch results, or select one input without a result destination "+
+					"to pretty-print terminal content.")
+		}
+		options.pretty = false
 	}
 	if err := ctx.Err(); err != nil {
 		return err
@@ -212,7 +245,7 @@ func runAnalyzeCommand(
 		mode = cuclient.AnalysisModeInline
 	}
 	if options.dryRun {
-		return writeServiceResult(cmd, extCtx.OutputFormat, plan.Preview(session.analyzer))
+		return writeAnalyzeJSON(cmd, plan.Preview(session.analyzer), options.pretty)
 	}
 	if len(inputs) > 50 && !options.yes {
 		message := fmt.Sprintf("Analyze %d inputs with '%s'? This may incur cost.", len(inputs), session.analyzer)
@@ -226,25 +259,17 @@ func runAnalyzeCommand(
 			}
 		}
 	}
-	execution, err := analysis.Execute(ctx, session.client, plan, analysis.RunOptions{
-		Analyzer: session.analyzer, Mode: mode, Concurrency: options.concurrency, Usage: options.usage,
-		CaptureResponse: options.view,
-	})
+	execution, err := executeAnalysis(ctx, cmd.OutOrStdout(), extCtx.OutputFormat,
+		func(ctx context.Context, progress func(int, analysis.Input, bool) error) (analysis.Execution, error) {
+			return analysis.Execute(ctx, session.client, plan, analysis.RunOptions{
+				Analyzer: session.analyzer, Mode: mode, Concurrency: options.concurrency, Usage: options.usage,
+				Progress: progress, CaptureResponse: options.view,
+			})
+		})
 	if err != nil {
 		return err
 	}
-	payload := execution.Stream
-	if payload == nil {
-		payload = execution.Records
-	}
-	if text, ok := payload.(string); ok && extCtx.OutputFormat == "default" {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		if _, err := fmt.Fprintln(cmd.OutOrStdout(), text); err != nil {
-			return fmt.Errorf("write CU result: %w", err)
-		}
-	} else if err := writeServiceResult(cmd, extCtx.OutputFormat, payload); err != nil {
+	if err := writeAnalyzeResult(cmd, extCtx.OutputFormat, execution, options.pretty); err != nil {
 		return err
 	}
 	if view != nil {
@@ -259,4 +284,49 @@ func runAnalyzeCommand(
 		return err
 	}
 	return nil
+}
+
+func writeAnalyzeResult(cmd *cobra.Command, format string, execution analysis.Execution, pretty bool) error {
+	ctx := cmd.Context()
+	if execution.Stream != nil {
+		if text, ok := execution.Stream.(string); ok && format != "json" {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			if pretty {
+				width, useColor := 80, false
+				if file, ok := cmd.OutOrStdout().(*os.File); ok && azdext.IsInteractiveTerminal(file) {
+					var err error
+					width, _, err = term.GetSize(int(file.Fd())) //nolint:gosec // File descriptor fits in int.
+					if err != nil {
+						return fmt.Errorf("read preview terminal size: %w", err)
+					}
+					useColor = !color.NoColor
+				}
+				return preview.Render(ctx, cmd.OutOrStdout(), text, width, useColor)
+			}
+			if _, err := fmt.Fprintln(cmd.OutOrStdout(), text); err != nil {
+				return fmt.Errorf("write CU result: %w", err)
+			}
+			return nil
+		}
+		return writeAnalyzeJSON(cmd, execution.Stream, pretty)
+	}
+
+	return writeServiceResult(cmd, format, execution.Records)
+}
+
+func writeAnalyzeJSON(cmd *cobra.Command, result any, pretty bool) error {
+	if !pretty {
+		return writeServiceResult(cmd, "json", result)
+	}
+	data, err := json.Marshal(result)
+	if err != nil {
+		return fmt.Errorf("encode CU result: %w", err)
+	}
+	useColor := false
+	if file, ok := cmd.OutOrStdout().(*os.File); ok {
+		useColor = azdext.IsInteractiveTerminal(file) && !color.NoColor
+	}
+	return preview.RenderJSON(cmd.Context(), cmd.OutOrStdout(), data, useColor)
 }

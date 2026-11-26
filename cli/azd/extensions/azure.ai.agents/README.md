@@ -1,6 +1,6 @@
 # Azure Developer CLI (azd) Agents Extension
 
-<!-- cspell:ignore strconv -->
+<!-- cspell:ignore strconv kubelet -->
 ## Project monitoring
 
 New Foundry projects created for agents automatically provision and connect
@@ -17,12 +17,11 @@ requirements, and Bicep/Terraform ejection and cleanup semantics.
 
 ## Preview feature switches
 
-All eight preview capabilities are off by default. Each switch is controlled independently.
+All seven preview capabilities are off by default. Each switch is controlled independently.
 
 | Feature ID | Scope | Environment variable |
 | --- | --- | --- |
 | `agents.managed_harness` | Prompt agents using `microsoft_copilot_preview` or legacy `github_copilot_preview` harnesses | `AZD_ALPHA_ENABLE_AGENTS_MANAGED_HARNESS` |
-| `agents.voice` | Voice / prompt-voice agents, including hosted voice bridges with `invocations_ws` | `AZD_ALPHA_ENABLE_AGENTS_VOICE` |
 | `agents.long_running` | Starting background Responses invocations with `--long-running` / `--no-wait` | `AZD_ALPHA_ENABLE_AGENTS_LONG_RUNNING` |
 | `agents.a2a` | A2A init selection, explicit wire versions, and the 1.0 message default; existing A2A 0.3 invocation remains available without opt-in | `AZD_ALPHA_ENABLE_AGENTS_A2A` |
 | `agents.memory_snapshot` | Hosted agent memory snapshot opt-in | `AZD_ALPHA_ENABLE_AGENTS_MEMORY_SNAPSHOT` |
@@ -34,19 +33,12 @@ Override a switch in your shell or CI before running azd:
 
 ```bash
 export AZD_ALPHA_ENABLE_AGENTS_MANAGED_HARNESS=true
-export AZD_ALPHA_ENABLE_AGENTS_VOICE=true
 export AZD_ALPHA_ENABLE_AGENTS_LONG_RUNNING=true
 export AZD_ALPHA_ENABLE_AGENTS_A2A=true
 export AZD_ALPHA_ENABLE_AGENTS_MEMORY_SNAPSHOT=true
 export AZD_ALPHA_ENABLE_AGENTS_BYO_AKS=true
 export AZD_ALPHA_ENABLE_FOUNDRY_ACR_REUSE=true
 export AZD_ALPHA_ENABLE_AGENTS_RBAC_WARNINGS=true
-```
-
-In PowerShell, for example:
-
-```powershell
-$env:AZD_ALPHA_ENABLE_AGENTS_VOICE = 'true'
 ```
 
 When a variable is absent, its feature is off.
@@ -63,7 +55,7 @@ The Projects provisioning listener likewise requires the BYO AKS switch in
 the current shell or CI process environment for `azd provision` and
 `azd provision --preview`; `azd env set` alone does not enable it.
 
-User config keys such as `alpha.agents.voice` and `alpha.all`, and the former
+User config keys such as `alpha.all`, and the former
 `AZD_FOUNDRY_EXT_ENABLE_*` variables, do not enable these previews. Ordinary
 hosted and plain prompt agents without BYO AKS hosting or new ACR reuse intent
 need no opt-in.
@@ -72,20 +64,16 @@ Root help always lists the canonical switches and their scopes. While a
 feature is off, its command-specific flags and help sections are hidden.
 Enabling a feature preserves the existing help without adding new text or
 revealing flags that were already hidden, including `--harness`.
-This covers `invoke --long-running`, `invoke --no-wait`, the
-`invocations` group, `init --voice`, and the `prompt-voice` choice of
-`init --kind`. Hidden commands still run. Using a disabled preview fails with a
+This covers `invoke --long-running`, `invoke --no-wait`, and the
+`invocations` group. Hidden commands still run. Using a disabled preview fails with a
 `feature_not_enabled` error that names the preview feature ID and suggests
 setting its canonical variable to `true` in the shell or CI.
 
 Checks cover preview flags on init and invoke, `agent add` definitions,
 existing and staged project definitions, the selected service for invoke, run,
 optimize submissions, optimize deploy, optimize apply, and endpoint update,
-provisioning, and package, publish, and deploy. The init
-picker omits voice while it is off. Hosted init also omits `invocations_ws`
-from protocol help and selection while voice is off. Explicit `--protocol`
-values, including repeated flags and comma-separated lists, require the voice
-opt-in for `invocations_ws`. Protocol selection completes before project or
+provisioning, and package, publish, and deploy. Voice, prompt-voice, and hosted
+voice bridge initialization and deployment are always available. Protocol selection completes before project or
 environment creation; ordinary protocols and the no-prompt Responses default
 need no additional feature check. Template catalogs do not identify
 capabilities, so templates are checked after staging and before adoption.
@@ -588,6 +576,52 @@ Deploy Agents through the normal azd project lifecycle:
 - `azd deploy --all` deploys all services, with ordering defined by `uses`.
 - `azd up` provisions and deploys the project.
 
+### Code deployment packaging and `.agentignore`
+
+A hosted agent deployed from source code (`codeConfiguration`) is uploaded to
+the Foundry project as a ZIP archive of its service directory. A `.agentignore`
+file in that directory controls which files the archive leaves out. It uses
+`.gitignore` syntax, and only the file at the service root is read. .NET agents
+with `dependencyResolution: bundled` upload `dotnet publish` output instead, so
+`.agentignore` does not apply to them.
+
+Without a `.agentignore`, azd leaves out a built-in default set: azd tooling
+files, secrets and local state, language caches and dependency folders (such as
+`__pycache__/`, `.venv/`, `bin/`, `obj/`, and `node_modules/`), and Docker
+files. `azd ai agent init` writes the same defaults to a new `.agentignore` so
+you can edit them.
+
+When a `.agentignore` exists, its patterns replace the built-in defaults, except
+for two sets that azd always applies before your patterns:
+
+- Paths that commonly hold secrets or local state: `.env`, `.env.*`, `.azure/`
+  (which holds azd environment values), and `.git/`.
+- azd-managed resource definitions and generated Teams app files:
+  `connection.yaml`, `connection.yml`, `toolbox.yaml`, `toolbox.yml`,
+  `appPackage.zip`, `.appPackage.zip.azd-generated`, and `TEAMS_APP_SETUP.md`.
+
+Because later patterns win, a negation in `.agentignore` can still re-include
+one of these paths, for example `!.env`. Do this only when the agent must deploy
+the file. If a negation re-includes `.env` files, `.azure/`, or `.git/`,
+the beta `predeploy` check returns a warning listing the paths in the package.
+When retained warnings are enabled, azd displays it after the deployment graph
+finishes, so it may appear after the package has been uploaded. Otherwise, it is
+available only in hook output, which the host may discard. See the
+[retained developer RBAC warnings](#retained-developer-rbac-warnings) for details.
+
+To ship files that the defaults leave out, edit the generated `.agentignore`
+rather than starting an empty one. For example, to keep Python bytecode in a
+`bundled` package, delete the `__pycache__/` and `*.pyc` lines, or append:
+
+```gitignore
+!__pycache__/
+!*.pyc
+```
+
+A `.agentignore` that contains only those two lines also ships bytecode, but it
+drops the other built-in defaults, such as `.venv/` and `node_modules/`. Only
+the two always-applied sets above still apply.
+
 ### Retained developer RBAC warnings
 
 With azd 1.37.0 or later, enable `AZD_ALPHA_ENABLE_AGENTS_RBAC_WARNINGS=true`
@@ -718,8 +752,8 @@ Enable `AZD_ALPHA_ENABLE_AGENTS_A2A=true` in your shell or CI before initializin
 an A2A hosted agent. With the preview off, init hides the `a2a` choice and rejects
 explicit `--protocol a2a` selections (including repeated or comma-separated flags)
 before authentication or writes. Responses remains the no-prompt default.
-`invocations_ws` independently requires the Voice preview. Existing declarations
-are not gated during deployment or lifecycle operations by this init selection check.
+`invocations_ws` is always available. Existing declarations are not gated during
+deployment or lifecycle operations by this init selection check.
 
 Foundry forwards requests directly to A2A hosted agents instead of converting them
 to Responses requests. Select `a2a` during init and deselect `responses` if your
@@ -790,12 +824,41 @@ For plain messages, azd composes both the version-specific JSON-RPC body and
 the `A2A-Version` header. Because azd controls both, `1.0` is a convenience
 default when `--a2a-version` is omitted. A deployed hosted A2A implementation must
 support `1.0` (`1.0.0` in deployment YAML) and match the requested wire version,
-regardless of other protocols. Local working-tree definitions are not authoritative
-for the deployed target, even when `--version` selects the current deployment.
-Local inspection failures and compatibility findings are advisory diagnostics
-shown with `--debug`; Foundry enforces deployed target support. Request and
-file-argument validation remain blocking. Translation availability and restrictions
-can vary by service rollout.
+regardless of other protocols. For automatic remote protocol selection and A2A enablement
+checks, azd reads the current Foundry endpoint configuration when the caller can
+read agent metadata. Local working-tree definitions and saved deployment protocol
+lists are not authoritative for deployed capabilities. Saved endpoints can still
+provide routing hints, but only currently enabled protocols are selected when live
+configuration is available. Explicit Responses/Invocations requests and lifecycle
+commands skip this capability metadata read. Lifecycle commands use the protocol
+saved with the current invocation for the selected target, so protocol changes
+or an explicit `invoke --version` do not redirect them to older work. Current
+work is tracked independently of session versions, and printed follow commands
+include the accepted Response ID. Older state with one saved work type can be
+inferred; if it contains both Response and Invocation IDs without a current
+selection, pass `--protocol` explicitly. Saved endpoint routing is only a fallback
+when no saved invocation identifies a protocol.
+
+A prompt agent's public endpoint must enable both `a2a` and `responses`; declaring
+a hosted implementation protocol in local YAML does not publish that endpoint.
+Optional metadata inspection is limited to five seconds, or a shorter invocation
+timeout. If metadata cannot be read, such as for an endpoint-only consumer without
+`agents/read`, azd leaves validation to Foundry rather than treating the read
+failure as a disabled protocol. Use `--protocol` explicitly when routing is
+ambiguous. If `--version` matches the saved deployment, azd can retain its single
+saved protocol while it remains enabled, even when a newer agent version is latest.
+An explicit `--version` uses version-scoped session/conversation state and cannot
+reuse a session cached under a different saved deployment version. `sessions create`
+uses the same version mapping, so `invoke --version` reuses a session created for
+that version. `sessions delete` clears matching session IDs across the selected
+target's version caches without changing saved conversations or invocation IDs.
+Full-agent deletion clears that target's remote version caches and legacy imports,
+without clearing other agents or local state. Select competing unmarked legacy
+invocation records with explicit `--protocol` and `--id` rather than guessing which is newer.
+Version-specific compatibility remains enforced by Foundry for the
+selected version or session, not inferred from the latest working-tree source.
+Request and file-argument validation remain blocking. Translation availability
+and restrictions can vary by service rollout.
 
 ```bash
 azd ai agent invoke -p a2a "Hello!"
@@ -803,6 +866,55 @@ azd ai agent invoke -p a2a "Hello!"
 
 With the preview disabled, plain messages use A2A 0.3. To preserve that behavior after enabling it, use
 `azd ai agent invoke -p a2a --a2a-version 0.3 "Hello!"`.
+
+Formatted A2A output prints the returned **Context ID** instead of a session summary.
+Tasks also show their **Task ID** and **State**, retaining the protocol's native enum
+spellings. Failed, canceled, and rejected send Tasks return an error rather than
+displaying partial artifacts as completed answers; their IDs and text or structured
+status-message diagnostics remain available for inspection.
+Input-required and auth-required states show the agent's prompt for follow-up.
+Successful `tasks/cancel` (0.3) and `CancelTask` (1.0) requests instead return success
+with the canceled Task's IDs, state, and any status detail, not partial artifacts.
+Successful `tasks/get` (0.3) and `GetTask` (1.0) lookups also return success for
+failed, canceled, or rejected Tasks, showing IDs, state, and status detail instead
+of formatting partial artifacts as completed answers.
+
+Use `--context-id` to return to an earlier context after using another one. For an
+Echo agent, prepare two first-turn request files from the JSON-RPC examples below:
+give them distinct request/message IDs and omit `message.contextId`. Record their
+returned Context IDs as A and B, and confirm they differ before continuing:
+
+```bash
+azd ai agent invoke echo -p a2a --a2a-version 1.0 -f start-a.json --output raw
+azd ai agent invoke echo -p a2a --a2a-version 1.0 -f start-b.json --output raw
+azd ai agent invoke echo -p a2a --a2a-version 1.0 --context-id "<context-a>" "Return to A"
+azd ai agent invoke echo -p a2a --a2a-version 1.0 --context-id "<context-b>" "Return to B"
+```
+
+The follow-ups must return A and B respectively, with fresh Task IDs and the expected
+Echo replies. Context selection provides correlation/routing, not automatic model
+memory; an executor must manage its own conversation state. First-turn context
+creation and hosted-session affinity are service-owned contracts. Do not assume
+`--new-session` creates a new A2A context.
+
+`--context-id` works with A2A 0.3 and 1.0, including local invocation. It is an
+opaque A2A conversation identifier, not a Foundry session ID. When it is provided,
+azd omits cached session routing so Foundry can resolve the selected context.
+Explicit `--session-id` or `--version` still selects caller-specified hosted routing;
+omit those flags when the context should select its own session. Authorization,
+expiration, and agent-specific context support remain enforced by the service.
+If the response omits a context ID, azd does not invent one from another identifier.
+
+The flag is for plain A2A messages only. Do not combine it with `--input-file`,
+`--conversation-id`, `--new-session`, or `--new-conversation`. For complete
+JSON-RPC files, put `contextId` in `params.message`; the file is still sent unchanged.
+For hosted files, an embedded context ID alone does not bypass the cached session.
+Omit `--version` and pass `--new-session` to omit that cached route, or use
+`--session-id` to select the matching hosted session explicitly. These hosted
+routing flags remain unsupported with `--local`.
+Raw output keeps the original response, including its `contextId`, without adding
+ID/state summaries. Other protocols keep their existing session/conversation flags.
+This feature adds no context-reset flag or new local context-persistence mechanism.
 
 Generated 0.3 requests leave execution and output modes unspecified, preserving the
 non-blocking default. A Task may still be in progress; azd prints the initial response
@@ -893,7 +1005,8 @@ the A2A specification. Redirects and alternate routes are not followed.
 
 Existing A2A version rules apply locally, and request files are sent unchanged.
 Local A2A sends no Foundry authentication or routing headers and persists no
-session state. For continuity, provide A2A `contextId`/`taskId` in a request file.
+session state. For continuity, use `--context-id` with a plain message, or provide
+A2A `contextId`/`taskId` in a request file.
 These flags are unsupported: `--session-id`, `--new-session`, `--conversation-id`,
 `--new-conversation`, `--version`, `--user-identity`, `--call-id`, and `--client-header`.
 Platform diagnostics are unavailable; omit `--debug-latency` or set it to `false`.
@@ -903,8 +1016,8 @@ Use `--output raw` for streaming replies. `--timeout` covers the request and res
 60-second limit. Timeout or Ctrl+C stops the HTTP request, not the A2A task.
 
 For completed Tasks in **both A2A 0.3 and 1.0**, default output prefers answer
-artifacts over generic status messages such as “Done.” Other Tasks prefer status
-messages so prompts, progress, and failure details remain visible, falling back to
+artifacts over generic status messages such as “Done.” Tasks awaiting completion prefer status
+messages so prompts and progress remain visible, falling back to
 artifacts when no status text is present. History is the final text fallback.
 Use `--output raw` to inspect the complete HTTP response and JSON-RPC envelope.
 
@@ -1069,6 +1182,34 @@ launch.
 
 ## Initializing a Project
 
+When selecting an existing Microsoft Foundry project, init reads its project
+endpoint and the account's custom subdomain from Azure Resource Manager. The
+custom subdomain can differ from the account resource name; the ARM project ID
+always keeps the real account name. These resolved endpoints are also used for
+connection discovery and saved environment values. Missing endpoint metadata
+uses the account's custom subdomain, then the account name as a compatibility
+fallback. Failed metadata lookups or invalid endpoints stop initialization
+instead of guessing, except one compatibility case: if account metadata is
+forbidden (HTTP 403), init accepts a valid ARM-advertised project endpoint that
+still matches the selected project. Missing or invalid advertised endpoints, and
+all other account lookup failures, remain errors. Only Azure
+`*.services.ai.azure.com` project endpoints are supported, not arbitrary
+domains or reverse proxies.
+
+Exporting an existing project with `--infra=bicep` or `--infra=terraform`
+also verifies the configured endpoint against its ARM project before writing
+infrastructure files, including when exporting an already initialized project.
+Export requires Azure read access to the project and uses the same HTTP 403
+account-read fallback as `init` when the project advertises a valid matching
+endpoint; provisioning the exported Bicep or Terraform templates requires read
+access to both the project and account.
+
+The exported Bicep validates the final project ID and endpoint parameters in a
+read-only deployment before its resource-changing modules and supporting resource
+group can run. Mismatches fail without changing those resources, although the
+validation deployment's history can remain. Keep both parameters consistent when
+editing the generated files or switching environments.
+
 When `azd ai agent init` scaffolds into a subdirectory, the `Next:` block starts
 with `cd <folder>` before the provisioning command, even if that folder already
 existed. Run the `cd` command first: init does not change your shell's working
@@ -1083,6 +1224,28 @@ PowerShell alternatives preserve both straight and smart apostrophes literally.
 Paths containing smart double quotes also use the shell-specific alternatives.
 The same applies to paths starting with a Unicode dash that PowerShell treats
 as a parameter prefix.
+
+### Environment reference validation
+
+`azd ai agent init` validates environment references before scaffolding or
+saving environment values, including with `--no-prompt`. Generated resource
+service `env:` blocks use the same check. Errors name the service and field
+path, including array indices and `$ref` targets.
+
+Supported forms are `${VAR}`, `${VAR:-default}` (with a literal default or
+`${{...}}`), `$${VAR}` for literal text, and `${{...}}` for Foundry
+expressions. Shell operators (`${VAR:=x}`, `${VAR:+alt}`, `${VAR:?message}`,
+`${VAR#prefix}`, `${VAR:0:3}`) and nested references (`${OUTER:-${INNER}}`)
+are rejected; use a single `${VAR}` or a literal default instead.
+
+Discovery checks only provider-expanded fields: agent
+`environmentVariables[*].value`; connection `target`, `credentials`,
+`metadata`, `audience`, `authorizationUrl`, `tokenUrl`, `refreshUrl`,
+`connectorName`, and `scopes`; project network VNet IDs and DNS subscription;
+routine `action.input`; and toolbox `endpoint` and `tools`. Generated service
+`env:` blocks scan the same connection and toolbox fields. Skill fields,
+toolbox descriptions, connection `category` and `authType`, hooks, and other
+hosts stay literal.
 
 ## Migrating Legacy Agent Configuration
 
@@ -1141,8 +1304,7 @@ must first be converted or extracted.
 
 Prompt-agent root references must stay within the project directory and resolve
 relative to the directory holding `azure.yaml`, not the service's `project`
-directory. Prompt `skills/` and `vector-assets/` convention folders remain next
-to the referenced definition. Nested `$ref` includes and relative instructions
+directory. Nested `$ref` includes and relative instructions
 paths inside a definition resolve relative to that file. Hosted code packaging
 still uses the service's `project` directory. Keep core service fields such as
 `project`, `language`, `image`, `docker`, and `env` in `azure.yaml`, not in the
@@ -1202,6 +1364,11 @@ services:
         userProfileDetails: Remember stable preferences.
 ```
 
+Before creating the store, `memory.chatModel` and `memory.embeddingModel` resolve
+environment references and deployment bindings just like the agent's `model`.
+Reused or replacement deployments use their reconciled names; a binding that
+skips either model stops deployment before store creation.
+
 ## Content safety policies
 
 A hosted or prompt agent can be bound to an Azure AI Content Safety (RAI) policy so every
@@ -1249,11 +1416,14 @@ Details:
   managed agents, `azd ai agent init` lists the policies on the selected account
   and can bind one for you; see `--rai-policy`.
 
-## Voice agents (public preview)
+## Voice agents
 
-Voice initialization needs the `agents.voice` [opt-in](#preview-feature-switches).
-Use the existing commands to discover options and create a managed prompt voice
-agent:
+The azd Voice authoring and lifecycle experience is generally available and no
+longer requires `AZD_ALPHA_ENABLE_AGENTS_VOICE`. This graduation applies to the
+CLI feature gate; individual models, protocols, service features, subscriptions,
+and regions can still have their own preview status and availability requirements.
+
+Use the existing commands to discover options and create a managed prompt voice agent:
 
 ```bash
 azd ai agent --help
@@ -1274,7 +1444,7 @@ azd deploy
 The following `azure.yaml` example uses a service-hosted model; no separate model
 deployment is required. `kind: voice` and the compatibility alias
 `kind: prompt-voice` are both accepted. Initialization retains its existing
-`prompt-voice` output; changing the kind is not required to use public preview.
+`prompt-voice` output; changing the kind is not required.
 
 ```yaml
 name: support-voice
@@ -1334,7 +1504,7 @@ Use `audio.input.format.rate` or `audio.output.format.rate` only for PCM sample
 rate (`24000`); omit format rate for G.711. Use `audio.output.speed` for speech
 speed. Legacy `handoff` and `audio.output.voice.rate` values are unsupported by
 the GA API.
-See [hosted voice wrappers](#hosted-voice-wrapper-preview) for `conversationEngine`
+See [hosted voice wrappers](#hosted-voice-wrapper-service-preview) for `conversationEngine`
 and [telephony bindings](#prompt-voice-telephony-bindings) for phone-provider setup.
 
 To try a prompt voice agent or hosted voice wrapper, open your project in the
@@ -1711,10 +1881,17 @@ access grants and related resources it can establish it owns. Customers manage
 network reachability and image-publisher push permissions. See
 [non-interactive configuration](../ai-non-interactive.md#azureaiprojects).
 
-Do not combine an external source-build registry selection with `agentHosting`,
-even for a project-only configuration: reuse does not manage AKS node pull
-access. Remove the selector to use an azd-created registry, or use explicit
-prebuilt images with user-managed registry authentication.
+An external source-build registry selection supports `agentHosting`. The
+Projects provider checks and grants image-pull access to the AKS kubelet
+identity only; ordinary Foundry hosting uses the Project identity. Existing
+registry network settings are retained, and customers must ensure AKS can reach
+the registry. Re-eject older BYO AKS Bicep templates for the kubelet-only access
+contract. See [Projects registry reuse](../azure.ai.projects/README.md#reuse-an-external-container-registry).
+
+Both ordinary Foundry and BYO AKS reject automatic registry creation when account
+network isolation is enabled. Select an external registry for source builds in
+that case. Registry connections continue to use the Foundry Project identity,
+separately from the kubelet's pull grants.
 
 An `image` value alone still defaults to a source build, including with
 `--no-prompt`. Explicit prebuilt selection requires
@@ -1754,7 +1931,7 @@ connections, and unused project-only selections do not trigger the ABAC
 remote-build restriction; selector scope and `agentHosting` validation still
 apply.
 
-### Hosted voice wrapper (preview)
+### Hosted voice wrapper (service preview)
 
 A hosted voice wrapper keeps Voice Live responsible for VAD, speech-to-text,
 and text-to-speech while routing conversation logic to a hosted agent in the
@@ -1789,11 +1966,8 @@ services:
     uses:
       - ai-project
     protocols:
-      - protocol: invocations_ws
+      - protocol: voice_conversation_engine
         version: 1.0.0
-    metadata:
-      voiceLiveCompatible: "true"
-      bridgeProtocolVersion: "1.0"
     container:
       resources:
         cpu: "1"
@@ -1824,9 +1998,18 @@ The `uses` edge deploys the target before the wrapper. `conversationEngine`
 points at the hosted target service, and `version: deployed` pins the wrapper
 to the target version produced by the current azd environment.
 
-The target must be active, declare `invocations_ws/1.0.0`, and include
-`voiceLiveCompatible=true` and `bridgeProtocolVersion=1.0` metadata. Model,
-instructions, tools, and other conversation controls belong to the target;
+The target must be active. New targets declare `voice_conversation_engine/1.0.0`.
+For backward compatibility, azd also accepts the existing `invocations_ws/1.0.0`
+contract with both `voiceLiveCompatible=true` and `bridgeProtocolVersion=1.0`
+metadata. This preserves existing Hosted Voice manifests without making the two
+protocol endpoints interchangeable.
+The target and wrapper are available without a Voice feature flag, including
+the dedicated `voice_conversation_engine` and legacy `invocations_ws` paths.
+Configure the conversation engine through the complete manifest shown above;
+this protocol is not offered by the Hosted Agent init protocol picker.
+`invocations_ws` remains an independent Hosted Agent protocol and does not
+substitute for the conversation-engine endpoint. Model, instructions, tools,
+and other conversation controls belong to the target;
 the wrapper owns audio, voice, store, avatar, and greeting configuration.
 
 ## Invocations metadata discovery
@@ -2086,7 +2269,7 @@ deployment.
 
 Foundry project services can be provisioned as network-secured, VNet-bound accounts by adding a `network:` block to the `host: azure.ai.project` service in `azure.yaml`. The `azure.ai.projects` extension owns that service and the `microsoft.foundry` provider; this extension still authors the block during agent init. See [Private networking for `host: azure.ai.project`](docs/private-networking.md) for the schema reference, BYO-image requirements, and VNet deployment cheatsheet.
 
-For an existing AKS cluster, set `agentHosting.clusterResourceId` on that project service. [Existing AKS hosting](../azure.ai.projects/README.md#existing-aks-hosting) describes default or independently supplied Storage and hosting/workload identities, required grants, and lifecycle limitations. A native registry is created only when an Agent requires building a container image, following the standard Foundry rules. Foundry networking is optional through `network:` and can be combined with an automatically created registry when using AKS hosting. Terraform eject is not supported for this mode.
+For an existing AKS cluster, set `agentHosting.clusterResourceId` on that project service. [Existing AKS hosting](../azure.ai.projects/README.md#existing-aks-hosting) describes default or independently supplied Storage and hosting/workload identities, read-only preflight, required grants, and lifecycle limitations. A native registry is created only when an Agent requires building a container image and the Foundry account uses public networking. Foundry networking is optional through `network:`. Private account networking rejects automatic registry creation, including with AKS hosting; select an external registry for source builds, or use prebuilt images with `docker.imagePassthrough: true` or code/ZIP deployments without automatic registry creation. Customers must ensure build and AKS access to an external registry. Terraform eject is not supported for this mode.
 
 ## Skill optimization from traces
 

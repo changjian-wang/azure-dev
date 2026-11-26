@@ -278,6 +278,10 @@ variable `azd` reads. When adding or modifying an `os.Getenv` / `os.LookupEnv` c
 2. Include a one-line description that explains what it controls and its default if non-obvious.
 3. Place debug/internal variables under **Debug Variables** with the unsupported warning.
 
+Use the `AZD_` prefix for new azd-owned controls. Keep names required by external platforms, tools, and
+established project or integration contracts. See the
+[azd style guide](docs/style-guidelines/azd-style-guide.md#environment-variable-naming).
+
 #### Adding or Changing Telemetry (Events & Fields)
 
 `azd` telemetry coverage is tracked by an ongoing metrics audit whose authoritative spec lives in
@@ -518,15 +522,20 @@ When reviewing code in Copilot Code Review, also use the azd-code-reviewer skill
 
 ### Required extension contract review
 
-For every PR review, including fork PRs, inspect the complete changed-file list first. If any file under
-`cli/azd/extensions/` changed, you MUST read and apply
-[extension-user-contract-review](../../.github/skills/extension-user-contract-review/SKILL.md) before general review lenses.
-Do not wait until a contract change is already suspected. This requirement applies even when
-`azd-code-reviewer` is not otherwise loaded.
+For every PR review, including fork PRs, inspect the complete changed-file list
+first. If any file under `cli/azd/extensions/` changed, follow the mandatory
+contract review pass in the [shared extension guide](extensions/AGENTS.md#required-pr-review-pass)
+before general review lenses, even when `azd-code-reviewer` is not loaded.
 
-Return one inline comment for each distinct new or removed command, positional parameter, flag, or YAML schema
-component, preserving existing-thread deduplication and per-thread approved experiences spec tracking. Do not use
-this pass for behavior-only changes such as defaults, validation, prompts, output, or runtime semantics. Before
-finishing, audit that coverage and comments survived triage. Include the contract pass's completion status and
-counts in the review summary or supported result channel; if required evidence or output capacity is unavailable,
-explicitly report `blocked`, not a clean review.
+### CLI behavior and domain filtering
+
+- Explicit CLI arguments and flags take precedence over defaults. Do not prompt
+  toward a different default when the user supplied a valid value; preserve
+  deterministic `--no-prompt` behavior for CI and scripts.
+- Reject an explicitly set flag when the code path would silently ignore it.
+  Use `cmd.Flags().Changed("<name>")` to detect explicit flags and return a clear
+  error for unsupported combinations.
+- When filtering AI models or quota data by location, associate location-specific
+  usage data only with models available in that location. Empty or unknown usage
+  data from another location must not make a model eligible elsewhere; add
+  regression coverage for cross-location quota cases.

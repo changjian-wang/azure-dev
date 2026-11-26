@@ -570,7 +570,8 @@ rules:
     suggestion: >-
       If your services use Container Apps or AKS, you can build on Azure instead
       of locally. Set 'remoteBuild: true' under the 'docker:' section for each
-      service in azure.yaml. Otherwise, install Docker or Podman.
+      service in azure.yaml. Otherwise, install a container runtime, Docker Engine
+      or Podman.
     links:
       - url: "https://aka.ms/azure-dev/docker-install"
         title: "Install Docker"
@@ -649,6 +650,16 @@ rules:
     links:
       - url: "https://learn.microsoft.com/azure/developer/azure-developer-cli/reference#azd-auth-login"
         title: "azd auth login reference"
+
+  - patterns:
+      - "AADSTS7002381:"
+    message: "Your tenant rejected the GitHub Actions token because it did not identify an approved GitHub enterprise."
+    suggestion: >-
+      Run the workflow from a repository in an approved GitHub enterprise.
+      If you're not sure which repositories qualify, ask your Microsoft Entra administrator.
+    links:
+      - url: "https://login.microsoftonline.com/error?code=7002381"
+        title: "Microsoft Entra error AADSTS7002381"
 
   - patterns:
       - "AADSTS"

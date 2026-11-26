@@ -1,6 +1,6 @@
 # Release History
 
-## 1.38.0-beta.1 (Unreleased)
+## 1.41.0-beta.1 (Unreleased)
 
 ### Features Added
 
@@ -9,6 +9,37 @@
 ### Bugs Fixed
 
 ### Other Changes
+
+## 1.40.0 (2026-11-25)
+
+### Features Added
+
+- [[#10936]](https://github.com/Azure/azure-dev/pull/10936) Add stable v1 extension APIs for structured informational and warning messages from service deployment hooks, while preserving existing beta compatibility.
+
+### Other Changes
+
+- [[#10956]](https://github.com/Azure/azure-dev/pull/10956) Update template selection to show awesome-azd as the single azd template gallery.
+- [[#10895]](https://github.com/Azure/azure-dev/pull/10895) Update Azure management SDKs, including Container Apps v5.0.0 and App Service v6.0.0.
+
+## 1.39.1 (2026-11-18)
+
+### Bugs Fixed
+
+- [[#10803]](https://github.com/Azure/azure-dev/pull/10803) Fix provisioning output to distinguish Azure AI Hubs and AI Projects from other Machine Learning workspaces. Thanks @huong8373tt-beep for the contribution!
+
+### Other Changes
+
+- [[#10930]](https://github.com/Azure/azure-dev/pull/10930) Update the bundled Bicep CLI to v0.49.2.
+
+## 1.38.0 (2026-11-11)
+
+### Features Added
+
+- [[#10823]](https://github.com/Azure/azure-dev/pull/10823) Add extension metadata and project support for extension-provided infrastructure layers, enabling extensions to own resource generation and provisioning.
+
+### Bugs Fixed
+
+- [[#10861]](https://github.com/Azure/azure-dev/pull/10861) Fix extension command errors in JSON output mode being written as plain text to stdout instead of structured JSON to stderr.
 
 ## 1.37.3 (2026-11-04)
 

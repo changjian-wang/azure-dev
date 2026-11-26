@@ -83,18 +83,14 @@ func TestAnalyzeViewUsesOneCompleteResponseWithoutChangingOutput(t *testing.T) {
 		name       string
 		flags      []string
 		save, full bool
-		suppressed bool
 		usage      bool
 	}{
 		{name: "default"},
 		{name: "json", flags: []string{"--output", "json"}, full: true},
-		{name: "explicit full", flags: []string{"--llm-input=false"}, full: true},
-		{name: "none", flags: []string{"--output", "none"}, suppressed: true},
+		{name: "explicit original markdown", flags: []string{"--output", "markdown", "--pretty=false"}},
 		{name: "usage", flags: []string{"--usage"}, usage: true},
-		{name: "saved Markdown", save: true},
+		{name: "saved Markdown", flags: []string{"--output", "markdown"}, save: true},
 		{name: "saved JSON", flags: []string{"--output", "json"}, save: true, full: true},
-		{name: "saved without console", flags: []string{"--output", "none", "--llm-input=false"},
-			save: true, full: true, suppressed: true},
 		{name: "no prompt", flags: []string{"--no-prompt"}},
 		{name: "skip policy without existing result", flags: []string{"--on-existing", "skip"}, save: true},
 		{name: "preview inline", flags: []string{"--inline", "--api-version", cuclient.PreviewAPIVersion}},
@@ -123,18 +119,15 @@ func TestAnalyzeViewUsesOneCompleteResponseWithoutChangingOutput(t *testing.T) {
 			assert.Contains(t, string(view.response), "9007199254740993")
 			assert.Equal(t, "Viewer status.\n", stderr)
 			switch {
-			case test.suppressed:
-				assert.Empty(t, stdout)
 			case test.save:
 				assert.Contains(t, stdout, `"succeeded"`)
 			case test.full:
 				assert.JSONEq(t, analyzeEnvelope, stdout)
 			case test.usage:
-				var wrapper struct {
-					Result string `json:"result"`
-				}
-				require.NoError(t, json.Unmarshal([]byte(stdout), &wrapper))
-				assert.Contains(t, wrapper.Result, "Picture")
+				assert.Contains(t, stdout, "usage:")
+				assert.Contains(t, stdout, "9007199254740993")
+				assert.Contains(t, stdout, "Picture")
+				assert.False(t, json.Valid([]byte(stdout)))
 			default:
 				assert.Contains(t, stdout, "Picture")
 				assert.False(t, json.Valid([]byte(stdout)))
@@ -170,6 +163,7 @@ func TestAnalyzeViewUnsupportedInputsFailBeforeAuthenticationOrWrites(t *testing
 		{"url flag", []string{"--url", "https://example.com/input.pdf?sig=private"}},
 		{"url positional", []string{"https://user:private@example.com/input.pdf?sig=private#private"}},
 		{"dry run", []string{pdf, "--dry-run"}},
+		{"removed output format", []string{pdf, "--output", "none"}},
 		{"pattern", []string{pdf, "--pattern", "*.pdf"}},
 		{"empty pattern", []string{pdf, "--pattern="}},
 		{"recursive", []string{pdf, "--recursive"}},

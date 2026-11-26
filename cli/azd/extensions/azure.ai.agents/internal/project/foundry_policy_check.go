@@ -1,6 +1,8 @@
 // Copyright (c) Microsoft Corporation. All rights reserved.
 // Licensed under the MIT License.
 
+// cspell:ignore noncompliant agentkind
+
 package project
 
 import (
@@ -13,7 +15,6 @@ import (
 	"maps"
 	"os"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -28,6 +29,7 @@ import (
 	"github.com/Azure/azure-sdk-for-go/sdk/azidentity"
 	"github.com/azure/azure-dev/cli/azd/pkg/azdext"
 	"github.com/azure/azure-dev/cli/azd/pkg/output"
+	"github.com/azure/azure-dev/cli/shared/foundry/policy"
 	"github.com/google/uuid"
 )
 
@@ -36,8 +38,7 @@ import (
 // to false. Values set in the active azd environment take precedence over the process
 // environment. Microsoft Foundry still enforces Azure Policy assignments server-side.
 const (
-	skipPolicyPreflightEnvKey       = "AZD_AI_AGENT_SKIP_POLICY_CHECKS"
-	legacySkipPolicyPreflightEnvKey = "AZD_AGENT_SKIP_POLICY_CHECKS"
+	skipPolicyPreflightEnvKey = policy.SkipPolicyChecksEnvKey
 )
 
 type policyPreflightOperations struct {
@@ -204,7 +205,21 @@ func loadProjectPolicyInventory(
 		foundrypolicy.DefaultCache,
 		projectID,
 		func(fetchCtx context.Context) (foundrypolicy.Inventory, error) {
-			return foundrypolicy.LoadInventory(fetchCtx, projectID, parsed.SubscriptionID, queryFn)
+			inv, err := foundrypolicy.LoadInventory(fetchCtx, projectID, parsed.SubscriptionID, queryFn)
+			if err != nil {
+				return foundrypolicy.Inventory{}, err
+			}
+			if len(inv.Assignments) == 0 {
+				if accessErr := foundrypolicy.VerifyPolicyAssignmentsReadAccess(
+					fetchCtx,
+					pipeline,
+					"",
+					projectID,
+				); accessErr != nil {
+					return foundrypolicy.Inventory{}, accessErr
+				}
+			}
+			return inv, nil
 		},
 	)
 }
@@ -778,6 +793,22 @@ func checkHostedContainerImagePolicy(
 	return PolicyViolationsToError(serviceName, res.Violations)
 }
 
+func loadInventoryContextForModelFallback(
+	ctx context.Context,
+	hasModelFallback bool,
+) (context.Context, context.CancelFunc) {
+	if !hasModelFallback || ctx.Err() != nil {
+		return ctx, func() {}
+	}
+	if deadline, ok := ctx.Deadline(); ok {
+		remaining := time.Until(deadline)
+		if remaining > 0 {
+			return context.WithTimeout(ctx, remaining/2)
+		}
+	}
+	return context.WithTimeout(ctx, foundrypolicy.DefaultPolicyPreflightTimeout/2)
+}
+
 // EvaluateCandidateWithCredential loads the policy inventory for candidate.ProjectResourceID
 // and evaluates all candidate fields (agent kind, container image/registry, tools, models).
 func EvaluateCandidateWithCredential(
@@ -796,15 +827,6 @@ func EvaluateCandidateWithCredential(
 		ops = defaultPolicyPreflightOperations()
 	}
 
-	inv, err := ops.loadInventory(ctx, cred, candidate.ProjectResourceID)
-	if err != nil {
-		return foundrypolicy.EvaluationResult{Outcome: foundrypolicy.OutcomeAllowed}, err
-	}
-
-	if cachedRes, hit := ops.evalCache.get(candidate, inv); hit {
-		return cachedRes, nil
-	}
-
 	var modelEval foundrypolicy.DeploymentPolicyEvaluator
 	if ops.evaluateModel != nil && cred != nil {
 		modelEval = funcDeploymentPolicyEvaluator{
@@ -816,6 +838,31 @@ func EvaluateCandidateWithCredential(
 				return ops.evaluateModel(evalCtx, cred, projectID, models)
 			},
 		}
+	}
+
+	invCtx, cancelInv := loadInventoryContextForModelFallback(ctx, len(candidate.Models) > 0 && modelEval != nil)
+	inv, err := ops.loadInventory(invCtx, cred, candidate.ProjectResourceID)
+	cancelInv()
+	if err != nil {
+		if len(candidate.Models) > 0 && modelEval != nil {
+			res := foundrypolicy.EvaluateCandidate(
+				ctx,
+				foundrypolicy.Inventory{ProjectID: candidate.ProjectResourceID},
+				candidate,
+				modelEval,
+			)
+			if res.Outcome == foundrypolicy.OutcomeBlocked && len(res.Violations) > 0 {
+				return res, nil
+			}
+		}
+		return foundrypolicy.EvaluationResult{
+			Outcome:          foundrypolicy.OutcomeIndeterminate,
+			IncompleteReason: err.Error(),
+		}, err
+	}
+
+	if cachedRes, hit := ops.evalCache.get(candidate, inv); hit {
+		return cachedRes, nil
 	}
 
 	res := foundrypolicy.EvaluateCandidate(ctx, inv, candidate, modelEval)
@@ -833,23 +880,14 @@ func CheckCandidateWithCredential(
 	return EvaluateCandidateWithCredential(ctx, cred, candidate, defaultPolicyPreflightOperations())
 }
 
+// ShouldSkipPolicyChecks reports whether client-side Azure Policy preflight checks
+// are disabled via environment configuration.
+func ShouldSkipPolicyChecks(azdEnv map[string]string) bool {
+	return policy.ShouldSkipPolicyChecks(azdEnv)
+}
+
 func shouldSkipPolicyChecks(azdEnv map[string]string) bool {
-	keys := []string{skipPolicyPreflightEnvKey, legacySkipPolicyPreflightEnvKey}
-	for _, key := range keys {
-		if val := strings.TrimSpace(azdEnv[key]); val != "" {
-			if skip, err := strconv.ParseBool(val); err == nil {
-				return skip
-			}
-		}
-	}
-	for _, key := range keys {
-		if val := strings.TrimSpace(os.Getenv(key)); val != "" {
-			if skip, err := strconv.ParseBool(val); err == nil {
-				return skip
-			}
-		}
-	}
-	return false
+	return ShouldSkipPolicyChecks(azdEnv)
 }
 
 // PolicyViolationsToError converts one or more policy violations into a structured
@@ -867,8 +905,11 @@ func PolicyViolationsToError(serviceName string, violations []foundrypolicy.Viol
 		if !slices.Contains(messages, msg) {
 			messages = append(messages, msg)
 		}
-		if url := strings.TrimSpace(v.PortalURL); url != "" && !slices.Contains(links, url) {
-			links = append(links, fmt.Sprintf("  View policy (%s): %s", v.DisplayName, url))
+		if url := strings.TrimSpace(v.PortalURL); url != "" {
+			linkLine := fmt.Sprintf("  View policy (%s): %s", v.DisplayName, url)
+			if !slices.Contains(links, linkLine) {
+				links = append(links, linkLine)
+			}
 		}
 	}
 
@@ -885,6 +926,46 @@ func PolicyViolationsToError(serviceName string, violations []foundrypolicy.Viol
 	}
 
 	return exterrors.Validation(code, fullMessage, suggestion)
+}
+
+func safeRuntimePolicyViolationMessage(displayName string, target foundrypolicy.TargetKind) string {
+	displayName = strings.TrimSpace(displayName)
+	if displayName == "" {
+		displayName = "Azure Policy assignment"
+	}
+	switch target {
+	case foundrypolicy.TargetTool:
+		return fmt.Sprintf("The %q policy doesn't allow one or more tools configured on this agent.", displayName)
+	case foundrypolicy.TargetAgentKind:
+		return fmt.Sprintf("The %q policy doesn't allow this agent kind in this project.", displayName)
+	case foundrypolicy.TargetContainerImage, foundrypolicy.TargetContainerRegistry:
+		return fmt.Sprintf("The %q policy doesn't allow the container image configured for this agent.", displayName)
+	case foundrypolicy.TargetModel:
+		return fmt.Sprintf("The %q policy doesn't allow the model configured for this agent.", displayName)
+	default:
+		return fmt.Sprintf("The %q policy blocks this agent in this project.", displayName)
+	}
+}
+
+// TryClassifyRuntimePolicyError inspects a runtime Azure SDK error from Foundry agent
+// creation/update and converts confirmed HTTP 403 Azure Policy denials into a structured
+// exterrors.Validation error with Foundry Govern portal links.
+func TryClassifyRuntimePolicyError(
+	err error,
+	serviceName string,
+	projectResourceID string,
+) (error, bool) {
+	violations, ok := policy.ClassifyDataPlanePolicyError(err, projectResourceID)
+	if !ok {
+		return nil, false
+	}
+	for i := range violations {
+		violations[i].Message = safeRuntimePolicyViolationMessage(
+			violations[i].DisplayName,
+			violations[i].Target,
+		)
+	}
+	return PolicyViolationsToError(serviceName, violations), true
 }
 
 func selectPolicyErrorCode(violations []foundrypolicy.Violation) string {
@@ -997,25 +1078,87 @@ func QueryProjectPolicy(
 		return nil, fmt.Errorf("read project config: %w", err)
 	}
 
-	serviceNames := slices.Sorted(maps.Keys(projResp.Project.Services))
+	return queryProjectPolicyServices(
+		ctx,
+		cred,
+		info,
+		projResp.Project.GetServices(),
+		projResp.Project.GetPath(),
+		azdEnv,
+		defaultPolicyPreflightOperations(),
+	)
+}
+
+func queryProjectPolicyServices(
+	ctx context.Context,
+	cred azcore.TokenCredential,
+	info *agentIdentityInfo,
+	services map[string]*azdext.ServiceConfig,
+	projectRoot string,
+	azdEnv map[string]string,
+	ops policyPreflightOperations,
+) (*ProjectPolicyResult, error) {
+	if ops.loadInventory == nil {
+		ops = defaultPolicyPreflightOperations()
+	}
+
+	serviceNames := slices.Sorted(maps.Keys(services))
 	var findings []ServicePolicyFinding
-	ops := defaultPolicyPreflightOperations()
+	var firstEvalErr error
+	hasBlockedService := false
+
+	var (
+		invOnce sync.Once
+		inv     foundrypolicy.Inventory
+		invErr  error
+	)
+	svcOps := ops
+	svcOps.loadInventory = func(
+		loadCtx context.Context,
+		loadCred azcore.TokenCredential,
+		projectID string,
+	) (foundrypolicy.Inventory, error) {
+		invOnce.Do(func() {
+			inv, invErr = ops.loadInventory(loadCtx, loadCred, projectID)
+		})
+		return inv, invErr
+	}
 
 	for _, name := range serviceNames {
-		svc := projResp.Project.Services[name]
+		svc := services[name]
 		if svc == nil || svc.GetHost() != "azure.ai.agent" {
 			continue
 		}
 		candidate := ExtractServicePolicyCandidateWithServices(
 			svc,
-			projResp.Project.GetServices(),
-			projResp.Project.GetPath(),
+			services,
+			projectRoot,
 			azdEnv,
 		)
 		candidate.ProjectResourceID = info.ProjectScope
-		evalRes, evalErr := EvaluateCandidateWithCredential(ctx, cred, candidate, ops)
+		evalRes, evalErr := EvaluateCandidateWithCredential(ctx, cred, candidate, svcOps)
+		if evalRes.Outcome == foundrypolicy.OutcomeBlocked && len(evalRes.Violations) > 0 {
+			hasBlockedService = true
+			findings = append(findings, ServicePolicyFinding{
+				ServiceName:      name,
+				AgentKind:        candidate.AgentKind,
+				Outcome:          foundrypolicy.OutcomeBlocked,
+				Violations:       evalRes.Violations,
+				IncompleteReason: evalRes.IncompleteReason,
+			})
+			continue
+		}
 		if evalErr != nil {
-			return nil, fmt.Errorf("evaluate policy for service %q: %w", name, evalErr)
+			if firstEvalErr == nil {
+				firstEvalErr = fmt.Errorf("evaluate policy for service %q: %w", name, evalErr)
+			}
+			findings = append(findings, ServicePolicyFinding{
+				ServiceName:      name,
+				AgentKind:        candidate.AgentKind,
+				Outcome:          foundrypolicy.OutcomeIndeterminate,
+				IncompleteReason: evalErr.Error(),
+			})
+			continue
 		}
 		findings = append(findings, ServicePolicyFinding{
 			ServiceName:      name,
@@ -1024,6 +1167,10 @@ func QueryProjectPolicy(
 			Violations:       evalRes.Violations,
 			IncompleteReason: evalRes.IncompleteReason,
 		})
+	}
+
+	if firstEvalErr != nil && !hasBlockedService {
+		return nil, firstEvalErr
 	}
 
 	slices.SortFunc(findings, func(a, b ServicePolicyFinding) int {

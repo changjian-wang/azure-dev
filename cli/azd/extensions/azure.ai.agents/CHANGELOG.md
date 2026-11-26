@@ -1,6 +1,38 @@
 # Release History
 
-<!-- cspell:ignore Deeksharma JerryYangKai vebudumu yiliuTo Yimin -->
+<!-- cspell:ignore Deeksharma JerryYangKai kseager vebudumu yiliuTo Yimin -->
+
+## 1.2.0 (2026-11-17)
+
+### Features Added
+
+- [[#10901]](https://github.com/Azure/azure-dev/pull/10901) Make Voice and prompt-voice agents available without the preview flag, including hosted Voice conversation engines and `invocations_ws`.
+
+### Bugs Fixed
+
+- [[#10878]](https://github.com/Azure/azure-dev/pull/10878) Fix Foundry environment reference discovery silently skipping unsupported shell operators and nested defaults; agent initialization now rejects them before writing project files.
+- [[#10915]](https://github.com/Azure/azure-dev/pull/10915) Fix Bicep infrastructure exports to omit AKS-only resources and parameters when AKS hosting is not configured. Thanks @yiliuTo for the contribution!
+
+### Other Changes
+
+- [[#10971]](https://github.com/Azure/azure-dev/pull/10971) Raise the default model deployment capacity from 50 to 250, limited by SKU bounds and available quota.
+- [[#10954]](https://github.com/Azure/azure-dev/pull/10954) Avoid unnecessary HTTP 409 responses when redeploying existing prompt agents.
+
+## 1.1.0 (2026-11-12)
+
+### Features Added
+
+- [[#10743]](https://github.com/Azure/azure-dev/pull/10743) Export default Application Insights monitoring in Bicep and Terraform templates generated for new Foundry projects, with opt-in existing Application Insights connections for adopted projects. Thanks @kseager for the contribution!
+- [[#10819]](https://github.com/Azure/azure-dev/pull/10819) Support private Application Insights monitoring for network-isolated Foundry projects, including hosted-agent Monitoring Metrics Publisher role grants during deployment. Thanks @kseager for the contribution!
+- [[#10879]](https://github.com/Azure/azure-dev/pull/10879) Add Foundry Azure Policy preflight checks across agent initialization, deployment, and doctor diagnostics with Foundry Govern portal links.
+- [[#10888]](https://github.com/Azure/azure-dev/pull/10888) Add actionable Foundry Govern guidance for runtime HTTP 403 Azure Policy denials during agent deployment and verify policy-assignment read access.
+- [[#10894]](https://github.com/Azure/azure-dev/pull/10894) Add `--context-id` to `azd ai agent invoke` to resume earlier A2A conversations and surface returned context IDs, task IDs, and task states in default output. Thanks @adamra-msft for the contribution!
+
+### Bugs Fixed
+
+- [[#10865]](https://github.com/Azure/azure-dev/pull/10865) Fix missing extension `User-Agent` headers on direct remote agent invocation, lifecycle, and metadata requests while preserving skill attribution and custom client headers. Thanks @adamra-msft for the contribution!
+- [[#10867]](https://github.com/Azure/azure-dev/pull/10867) Fix remote agent protocol selection and session management to validate against live Foundry endpoint metadata instead of local YAML definitions. Thanks @adamra-msft for the contribution!
+- [[#10887]](https://github.com/Azure/azure-dev/pull/10887) Fix Foundry project and Azure OpenAI endpoint resolution for accounts with custom subdomains across agent initialization, adoption, infrastructure export, and doctor checks.
 
 ## 1.0.0 (2026-11-05)
 

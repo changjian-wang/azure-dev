@@ -68,9 +68,7 @@ func configureExtensionHost(host *azdext.ExtensionHost) {
 		WithProvisioningProvider(
 			provisioning.FoundryProviderName,
 			func() azdext.ProvisioningProvider {
-				return provisioning.NewFoundryProvisioningProvider(
-					azdClient,
-				)
+				return provisioning.NewFoundryProvisioningProvider(azdClient)
 			},
 		).
 		WithValidationCheck(azdext.ValidationCheckRegistration{
@@ -110,7 +108,7 @@ func configureExtensionHost(host *azdext.ExtensionHost) {
 				ctx context.Context,
 				args *azdext.ProjectEventArgs,
 			) error {
-				return projectLifecycleHandler(ctx, azdClient, args)
+				return projectPredeployHandler(ctx, azdClient, args)
 			},
 		).
 		WithProjectEventHandler("predown", func(ctx context.Context, args *azdext.ProjectEventArgs) error {
