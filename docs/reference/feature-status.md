@@ -81,7 +81,8 @@ Current maturity status of Azure Developer CLI features. See [Feature Stages](..
 | Deployment Stacks | Alpha |
 | Extensions | Stable |
 | [Content Understanding browser Viewer](../../cli/azd/extensions/azure.ai.content-understanding/docs/usage.md#view-a-local-analysis-in-the-browser) (`analyze --view`) | Preview (unreleased extension) |
-| [Content Understanding local label comparison](../../cli/azd/extensions/azure.ai.content-understanding/docs/usage.md#view-local-labels) (`label show`, `view` alias) | Preview (unreleased extension) |
+| [Content Understanding local label comparison](../../cli/azd/extensions/azure.ai.content-understanding/docs/usage.md#compare-adjacent-labels-in-the-viewer) | Preview (unreleased extension) |
+| [Content Understanding saved result viewing](../../cli/azd/extensions/azure.ai.content-understanding/docs/usage.md#open-a-saved-analysis) (`azd ai cu view`) | Preview (unreleased extension) |
 
 ## Extension gRPC Contracts
 

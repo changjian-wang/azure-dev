@@ -44,6 +44,7 @@ func newRootCommandWithViewer(
 	rootCmd.AddCommand(newMetadataCommand(rootCmd))
 	rootCmd.AddCommand(newAnalyzerCommand(extCtx, open))
 	rootCmd.AddCommand(newAnalyzeCommand(extCtx, open, openViewer))
+	rootCmd.AddCommand(newViewCommand(openViewer))
 	rootCmd.AddCommand(newDefaultsCommand(extCtx, open))
 	rootCmd.AddCommand(newDoctorCommand(extCtx, open))
 	rootCmd.AddCommand(newConfigCommand(extCtx))

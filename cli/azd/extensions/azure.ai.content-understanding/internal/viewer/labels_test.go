@@ -6,6 +6,7 @@ package viewer
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -22,6 +23,37 @@ import (
 )
 
 const localLabels = `{"fieldLabels":{"Count":{"type":"number","valueNumber":9007199254740993}}}`
+
+func TestValidateSavedSourceUsesOpenPdfAndRequiresReadableLabels(t *testing.T) {
+	pdf := []byte("%PDF-1.7\n")
+	for _, tt := range []struct {
+		name   string
+		labels string
+		hash   [sha256.Size]byte
+		want   string
+	}{
+		{"original unlabeled PDF", "", sha256.Sum256(pdf), ""},
+		{"original labeled PDF", localLabels, sha256.Sum256(pdf), ""},
+		{"different PDF", "", sha256.Sum256([]byte("%PDF-1.6\n")), "does not match --source-sha256"},
+		{"bad labels", `{"fieldLabels":[]}`, sha256.Sum256(pdf), "adjacent labels could not be loaded"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			input := localInput(t, "saved.pdf", pdf)
+			if tt.labels != "" {
+				require.NoError(t, os.WriteFile(input.Path+".labels.json", []byte(tt.labels), 0o600))
+			}
+			s, err := prepare(t.Context(), input, io.Discard, testAssets())
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, s.Close()) })
+			err = s.ValidateSavedSource(t.Context(), tt.hash)
+			if tt.want == "" {
+				require.NoError(t, err)
+			} else {
+				require.ErrorContains(t, err, tt.want)
+			}
+		})
+	}
+}
 
 func TestPrepareAutomaticallyLoadsAdjacentLabelsForPdf(t *testing.T) {
 	maxLabels := append([]byte(localLabels), bytes.Repeat([]byte(" "), MaxLabelJSONBytes-len(localLabels))...)

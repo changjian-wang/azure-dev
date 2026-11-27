@@ -6,11 +6,13 @@ package cmd
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
+	"net/url"
 	"os"
 	"path/filepath"
 	"testing"
@@ -61,6 +63,23 @@ func (v *fakeAnalyzeViewer) Show(_ context.Context, response json.RawMessage, fi
 	return err
 }
 
+func (v *fakeAnalyzeViewer) ValidateSavedSource(ctx context.Context, expected [sha256.Size]byte) error {
+	file, err := v.input.Open()
+	if err != nil {
+		return err
+	}
+	hash := sha256.New()
+	_, err = io.Copy(hash, file)
+	if err := errors.Join(err, file.Close(), ctx.Err()); err != nil {
+		return err
+	}
+	if !bytes.Equal(hash.Sum(nil), expected[:]) {
+		return commandError(exterrors.CodeViewerSourceInvalid, "The source does not match --source-sha256.",
+			"Select the unchanged original source.")
+	}
+	return nil
+}
+
 func (v *fakeAnalyzeViewer) Close() error {
 	v.closes++
 	return v.closeErr
@@ -76,6 +95,91 @@ func (f *analyzeFixture) executeWithViewer(
 	root.SetArgs(append([]string{"analyze"}, args...))
 	err := root.ExecuteContext(ctx)
 	return stdout.String(), stderr.String(), err
+}
+
+func TestViewOpensUnchangedSavedResponseWithoutService(t *testing.T) {
+	t.Setenv("AZD_CONFIG_DIR", testutil.TempDir(t))
+	fixture := newAnalyzeFixture(t)
+	view := &fakeAnalyzeViewer{}
+	pdf := []byte("%PDF-1.7\n")
+	result := []byte(`{"status":"Succeeded","result":{"analyzerId":"prebuilt-invoice","apiVersion":"2026-06-01-preview",` +
+		`"contents":[{"kind":"document","confidentValue":9007199254740993}]}}` + "\n")
+	sourcePath := schemaFile(t, string(pdf))
+	resultPath := schemaFile(t, string(result))
+	root := fixture.rootWithViewer(view.prepare)
+	var stdout, stderr bytes.Buffer
+	root.SetOut(&stdout)
+	root.SetErr(&stderr)
+	root.SetArgs([]string{"view", sourcePath, "--result-file", resultPath,
+		"--source-sha256", fmt.Sprintf("%x", sha256.Sum256(pdf)),
+		"--result-sha256", fmt.Sprintf("%x", sha256.Sum256(result))})
+	require.NoError(t, root.ExecuteContext(t.Context()))
+	assert.Empty(t, stdout.String())
+	assert.Equal(t, "Viewer status.\n", stderr.String())
+	assert.Zero(t, fixture.opens)
+	assert.Zero(t, fixture.client.calls.Load())
+	assert.Equal(t, 1, view.shows)
+	assert.Equal(t, 1, view.closes)
+	assert.Equal(t, result, []byte(view.response))
+	assert.NotNil(t, view.fieldOrders)
+}
+
+func TestViewRejectsInvalidSavedInputBeforeShowingAnything(t *testing.T) {
+	pdf := []byte("%PDF-1.7\n")
+	result := `{"status":"Succeeded","result":{"analyzerId":"prebuilt-invoice","apiVersion":"2026-06-01-preview",` +
+		`"contents":[{"kind":"document"}]}}`
+	goodSource := fmt.Sprintf("%x", sha256.Sum256(pdf))
+	goodResult := fmt.Sprintf("%x", sha256.Sum256([]byte(result)))
+	badDigest := fmt.Sprintf("%x", sha256.Sum256([]byte("mismatched material")))
+	for _, tt := range []struct {
+		name        string
+		sourceHash  string
+		resultHash  string
+		result      string
+		remote      bool
+		prepared    int
+		wantMessage string
+	}{
+		{"missing required hash", goodSource, "", result, false, 0, "64 hexadecimal digits"},
+		{"mismatched PDF", badDigest, goodResult, result, false, 1, "does not match --source-sha256"},
+		{"mismatched JSON", goodSource, badDigest, result, false, 0, "does not match --result-sha256"},
+		{"missing result file", goodSource, goodResult, "", false, 0, "readable local JSON file"},
+		{"remote result file", goodSource, goodResult, "", true, 0, "readable local JSON file"},
+		{"incomplete result", goodSource, fmt.Sprintf("%x", sha256.Sum256([]byte(`{"status":"Failed"}`))),
+			`{"status":"Failed"}`, false, 0, "not a complete successful analysis"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			fixture := newAnalyzeFixture(t)
+			view := &fakeAnalyzeViewer{}
+			source := schemaFile(t, string(pdf))
+			resultPath := source + ".missing"
+			if tt.remote {
+				remote := url.URL{
+					Scheme: "https", Host: "example.com", Path: "/doc.json",
+					User: url.UserPassword("private-user", "private-password"), RawQuery: "sig=private-signature",
+				}
+				resultPath = remote.String()
+			} else if tt.result != "" {
+				resultPath = schemaFile(t, tt.result)
+			}
+			root := fixture.rootWithViewer(view.prepare)
+			var stdout, stderr bytes.Buffer
+			root.SetOut(&stdout)
+			root.SetErr(&stderr)
+			root.SetArgs([]string{"view", source, "--result-file", resultPath,
+				"--source-sha256", tt.sourceHash, "--result-sha256", tt.resultHash})
+			err := root.ExecuteContext(t.Context())
+			require.ErrorContains(t, err, tt.wantMessage)
+			assert.NotContains(t, err.Error(), "private")
+			assert.Empty(t, stdout.String())
+			assert.Empty(t, stderr.String())
+			assert.Zero(t, fixture.opens)
+			assert.Zero(t, fixture.client.calls.Load())
+			assert.Zero(t, view.shows)
+			assert.Equal(t, tt.prepared, view.prepares)
+			assert.Equal(t, tt.prepared, view.closes)
+		})
+	}
 }
 
 func TestAnalyzeViewUsesOneCompleteResponseWithoutChangingOutput(t *testing.T) {

@@ -402,8 +402,9 @@ azd ai cu analyze sample_invoice.pdf --analyzer prebuilt-invoice --view
   JSON. `--no-prompt` does not disable an explicit `--view`.
 - Batch, directory, URL, `--source`, `--pattern`, `--recursive`, and `--dry-run`
   combinations are rejected before authentication or CU calls. An existing
-  result that would be skipped by `--on-existing skip` is also rejected; choose
-  a new output path or explicitly use `--on-existing reanalyze`.
+  result that would be skipped by `--on-existing skip` is also rejected. Use
+  [`view`](#open-a-saved-analysis) to open the existing result, or explicitly
+  request a new analysis.
 - The source type, bundled resources, and loopback port are checked before
   analysis. After success, the default browser opens an isolated session on
   `127.0.0.1` using a system-assigned port. Only embedded static resources and the
@@ -424,6 +425,25 @@ Preparation failures are written to diagnostic output, not result JSON, and
 stop before analysis or browser startup. Source documents and analysis results remain read-only; the Viewer makes no
 additional Azure calls. Omit `--view` (or use `--view=false`) to retain ordinary
 analysis without resource preparation or the local service.
+
+#### Open a saved analysis
+
+Use `azd ai cu view` to open the original source and its complete saved JSON in
+the same bundled Viewer without sign-in or another CU request. Supply the two
+SHA-256 digests recorded together when the analysis result was saved.
+
+```bash
+azd ai cu view "invoice.pdf" --result-file "invoice.pdf.result.json" \
+  --source-sha256 "$source_sha256" --result-sha256 "$result_sha256"
+```
+
+Changing the PDF does not make an older result valid. Use digests from the
+verified pair, not digests computed from arbitrarily paired files. The result
+must be the successful JSON response, at most 64 MiB. The command keeps unknown
+fields and original JSON values and loads a valid adjacent PDF label file when
+present. Missing or mismatched inputs and unreadable labels are errors; nothing
+is reanalyzed or written to the source files. Viewer field-order preferences work
+as in `analyze --view`. Press `Ctrl+C` to stop the local session.
 
 #### Viewer preferences
 

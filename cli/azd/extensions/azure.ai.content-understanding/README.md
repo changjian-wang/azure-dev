@@ -239,7 +239,8 @@ or unreadable label sidecars warn and do not block viewing. The command keeps a
 loopback-only service running until `Ctrl+C`; closing the browser tab does not
 stop it. Viewing does not change console or saved-result formats or make another
 CU request. See [local viewing](docs/usage.md#view-a-local-analysis-in-the-browser)
-for supported sources and incompatible options.
+for supported sources and incompatible options. To reuse a previously saved
+response rather than analyze again, [open the paired local files with `view`](docs/usage.md#open-a-saved-analysis).
 
 The Viewer has no separate app title bar. Fields is hidden when no structured
 fields are returned; nonempty Markdown becomes the default view. Pointer

@@ -5,6 +5,7 @@ package cmd
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"io"
 
@@ -14,6 +15,7 @@ import (
 )
 
 type analyzeViewer interface {
+	ValidateSavedSource(context.Context, [sha256.Size]byte) error
 	Show(context.Context, json.RawMessage, viewer.FieldOrderStore) error
 	Close() error
 }

@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -240,6 +241,28 @@ func (s *Session) checkReady(ctx context.Context) error {
 	}
 	if response.StatusCode != http.StatusOK {
 		return errors.New("viewer readiness check failed")
+	}
+	return nil
+}
+
+// ValidateSavedSource checks the open source and its adjacent labels before showing a saved result.
+func (s *Session) ValidateSavedSource(ctx context.Context, expected [sha256.Size]byte) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	digest := sha256.New()
+	reader := io.NewSectionReader(s.source, 0, s.sourceInfo.Size())
+	_, err := io.Copy(digest, reader)
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if err != nil || !s.sourceUnchanged() || !bytes.Equal(digest.Sum(nil), expected[:]) {
+		return localError(exterrors.CodeViewerSourceInvalid, "The source does not match --source-sha256.",
+			"Select the unchanged original source that was saved with this analysis result.")
+	}
+	if len(s.warnings) != 0 {
+		return localError(exterrors.CodeViewerLabelsInvalid, "The adjacent labels could not be loaded.",
+			"Use a valid local <PDF>.labels.json file, or omit it in a separate unlabeled session.")
 	}
 	return nil
 }
