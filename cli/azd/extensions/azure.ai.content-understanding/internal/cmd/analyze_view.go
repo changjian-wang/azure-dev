@@ -7,11 +7,16 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"io"
 
 	"azure.ai.content-understanding/internal/analysis"
+	"azure.ai.content-understanding/internal/cuclient"
 	"azure.ai.content-understanding/internal/exterrors"
+	"azure.ai.content-understanding/internal/localio"
 	"azure.ai.content-understanding/internal/viewer"
+
+	"github.com/spf13/cobra"
 )
 
 type analyzeViewer interface {
@@ -43,4 +48,47 @@ func discoverViewerInput(ctx context.Context, options analysis.InputOptions) ([]
 		return nil, err
 	}
 	return []analysis.Input{input}, nil
+}
+
+func viewSkippedAnalysis(
+	cmd *cobra.Command, format string, plan analysis.Plan, options *analyzeOptions, openViewer viewerFactory,
+) (resultErr error) {
+	ctx := cmd.Context()
+	output := plan.Outputs[0]
+	response, err := localio.ReadBytes(*output.Path, maxSavedResultBytes)
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if err != nil {
+		return commandError(exterrors.CodeViewerResultInvalid, "The skipped result could not be read.",
+			"Use an existing, readable CU JSON result of at most 64 MiB, or omit --view to only skip analysis.")
+	}
+	analyzer, err := savedResultAnalyzer(response)
+	if err != nil {
+		return err
+	}
+	session, err := openViewer(ctx, output.Input, cmd.ErrOrStderr())
+	if err != nil {
+		return err
+	}
+	defer func() { resultErr = errors.Join(resultErr, session.Close()) }()
+	fieldOrders, err := viewer.NewFieldOrderStore(analyzer)
+	if err != nil {
+		return err
+	}
+	reportAnalyzer := options.service.DefaultAnalyzer
+	if reportAnalyzer == "" {
+		reportAnalyzer = analyzer
+	}
+	// The only output is skipped, so no client is needed to emit the normal skip record and report.
+	execution, err := analysis.Execute(ctx, nil, plan, analysis.RunOptions{
+		Analyzer: reportAnalyzer, Mode: cuclient.AnalysisModeAsync, Concurrency: options.concurrency, Usage: options.usage,
+	})
+	if err != nil {
+		return err
+	}
+	if err := writeAnalyzeResult(cmd, format, execution, options.pretty); err != nil {
+		return err
+	}
+	return session.Show(ctx, response, fieldOrders)
 }

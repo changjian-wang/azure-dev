@@ -196,7 +196,8 @@ func TestAnalyzeViewUsesOneCompleteResponseWithoutChangingOutput(t *testing.T) {
 		{name: "saved Markdown", flags: []string{"--output", "markdown"}, save: true},
 		{name: "saved JSON", flags: []string{"--output", "json"}, save: true, full: true},
 		{name: "no prompt", flags: []string{"--no-prompt"}},
-		{name: "skip policy without existing result", flags: []string{"--on-existing", "skip"}, save: true},
+		{name: "skip policy without existing result", flags: []string{"--on-existing", "skip", "--output", "json"},
+			save: true, full: true},
 		{name: "preview inline", flags: []string{"--inline", "--api-version", cuclient.PreviewAPIVersion}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -291,20 +292,84 @@ func TestAnalyzeViewUnsupportedInputsFailBeforeAuthenticationOrWrites(t *testing
 	}
 }
 
-func TestAnalyzeViewRejectsSkippedAnalysisBeforePreparingViewer(t *testing.T) {
-	f := newAnalyzeFixture(t)
-	view := &fakeAnalyzeViewer{}
-	path := schemaFile(t, "%PDF-1.7\n")
-	output := schemaFile(t, "existing result")
-	stdout, stderr, err := f.executeWithViewer(t.Context(), view.prepare,
-		path, "--view", "--output-file", output, "--on-existing", "skip")
-	require.ErrorContains(t, err, "--view")
-	assert.Contains(t, err.Error(), "--on-existing skip")
-	assert.Empty(t, stdout)
-	assert.Empty(t, stderr)
-	assert.Zero(t, f.opens)
-	assert.Zero(t, f.client.calls.Load())
-	assert.Zero(t, view.prepares)
+func TestAnalyzeViewOpensSkippedOutputWithoutService(t *testing.T) {
+	const saved = `{"status":"Succeeded","result":{"analyzerId":"prebuilt-invoice","apiVersion":"2026-06-01-preview",` +
+		`"contents":[{"kind":"document","customValue":9007199254740993}]}}` + "\n"
+	for _, outputFlag := range []string{"--output-file", "--output-dir"} {
+		t.Run(outputFlag, func(t *testing.T) {
+			dir := testutil.TempDir(t)
+			t.Setenv("AZD_CONFIG_DIR", testutil.TempDir(t))
+			source := filepath.Join(dir, "invoice.pdf")
+			require.NoError(t, os.WriteFile(source, []byte("%PDF-1.7\n"), 0o600))
+			output := filepath.Join(dir, "custom.json")
+			destination := output
+			plain, replay := newAnalyzeFixture(t), newAnalyzeFixture(t)
+			args := []string{source, "--analyzer", "prebuilt-invoice", "--output", "json"}
+			if outputFlag == "--output-dir" {
+				destination = dir
+				output = filepath.Join(dir, "invoice.pdf.result.json")
+				t.Setenv("CU_ON_EXISTS", "skip")
+			} else {
+				args = append(args, "--on-existing", "skip")
+			}
+			require.NoError(t, os.WriteFile(output, []byte(saved), 0o600))
+			args = append(args, outputFlag, destination)
+			plainReport := filepath.Join(dir, "plain-report.json")
+			viewReport := filepath.Join(dir, "view-report.json")
+			want, _, err := plain.execute(t.Context(), append(args, "--report-file", plainReport)...)
+			require.NoError(t, err)
+			require.Contains(t, want, `"status": "skipped"`)
+			assert.Zero(t, plain.client.calls.Load())
+
+			v := &fakeAnalyzeViewer{}
+			got, stderr, err := replay.executeWithViewer(t.Context(), v.prepare,
+				append(args, "--view", "--report-file", viewReport)...)
+			require.NoError(t, err)
+			assert.Equal(t, want, got)
+			assert.Equal(t, "Viewer status.\n", stderr)
+			assert.Zero(t, replay.opens)
+			assert.Zero(t, replay.client.calls.Load())
+			assert.Equal(t, 1, v.shows)
+			assert.Equal(t, 1, v.closes)
+			assert.Equal(t, source, v.input.Path)
+			assert.Equal(t, saved, string(v.response))
+			assert.NotNil(t, v.fieldOrders)
+			// #nosec G304 G703 -- Files are created in this test's private directory.
+			actual, err := os.ReadFile(output)
+			require.NoError(t, err)
+			assert.Equal(t, saved, string(actual))
+			// #nosec G304 G703 -- Files are created in this test's private directory.
+			wantReport, err := os.ReadFile(plainReport)
+			require.NoError(t, err)
+			// #nosec G304 G703 -- Files are created in this test's private directory.
+			gotReport, err := os.ReadFile(viewReport)
+			require.NoError(t, err)
+			assert.Equal(t, wantReport, gotReport)
+		})
+	}
+}
+
+func TestAnalyzeViewRejectsInvalidSkippedOutputWithoutService(t *testing.T) {
+	for _, tt := range []struct{ name, result string }{
+		{"markdown", "# Existing Markdown"},
+		{"failed analysis", `{"status":"Failed"}`},
+		{"invalid JSON", `{"status":`},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newAnalyzeFixture(t)
+			view := &fakeAnalyzeViewer{}
+			path := schemaFile(t, "%PDF-1.7\n")
+			output := schemaFile(t, tt.result)
+			stdout, stderr, err := f.executeWithViewer(t.Context(), view.prepare,
+				path, "--view", "--output", "json", "--output-file", output, "--on-existing", "skip")
+			require.ErrorContains(t, err, "not a complete successful analysis")
+			assert.Empty(t, stdout)
+			assert.Empty(t, stderr)
+			assert.Zero(t, f.opens)
+			assert.Zero(t, f.client.calls.Load())
+			assert.Zero(t, view.prepares)
+		})
+	}
 }
 
 func TestAnalyzeViewIsOptIn(t *testing.T) {

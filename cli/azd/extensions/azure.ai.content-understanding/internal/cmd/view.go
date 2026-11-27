@@ -135,6 +135,14 @@ func readSavedResult(ctx context.Context, path string, expected [sha256.Size]byt
 			"The saved response does not match --result-sha256.",
 			"Select the unchanged JSON that was saved with the original source.")
 	}
+	analyzer, err := savedResultAnalyzer(raw)
+	if err != nil {
+		return nil, "", err
+	}
+	return raw, analyzer, nil
+}
+
+func savedResultAnalyzer(raw []byte) (string, error) {
 	var response struct {
 		Status string `json:"status"`
 		Result struct {
@@ -155,10 +163,10 @@ func readSavedResult(ctx context.Context, path string, expected [sha256.Size]byt
 			hasKinds = hasKinds && strings.TrimSpace(content.Kind) != ""
 		}
 		if versionErr == nil && normalized == api && hasKinds {
-			return raw, response.Result.AnalyzerID, nil
+			return response.Result.AnalyzerID, nil
 		}
 	}
-	return nil, "", commandError(exterrors.CodeViewerResultInvalid,
+	return "", commandError(exterrors.CodeViewerResultInvalid,
 		"The saved response is not a complete successful analysis with an analyzer, API version, and content.",
 		"Select the full JSON saved by analyze --output json, without an extra wrapper or edits.")
 }

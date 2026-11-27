@@ -401,10 +401,14 @@ azd ai cu analyze sample_invoice.pdf --analyzer prebuilt-invoice --view
 - The local address and exit instructions go to diagnostic output, not result
   JSON. `--no-prompt` does not disable an explicit `--view`.
 - Batch, directory, URL, `--source`, `--pattern`, `--recursive`, and `--dry-run`
-  combinations are rejected before authentication or CU calls. An existing
-  result that would be skipped by `--on-existing skip` is also rejected. Use
-  [`view`](#open-a-saved-analysis) to open the existing result, or explicitly
-  request a new analysis.
+  combinations are rejected before authentication or CU calls.
+- `--view` uses the ordinary output path and `--on-existing` policy. If the
+  planned output exists and the policy is `skip`, it opens that file in the
+  Viewer without signing in or submitting an analysis. The file must contain a
+  complete successful JSON response for the given source (at most 64 MiB).
+  An unreadable or invalid result, including Markdown, causes a Viewer error
+  rather than another analysis. With no planned output path, `--view` does not
+  look for a JSON file beside the source.
 - The source type, bundled resources, and loopback port are checked before
   analysis. After success, the default browser opens an isolated session on
   `127.0.0.1` using a system-assigned port. Only embedded static resources and the

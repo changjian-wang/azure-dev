@@ -53,6 +53,8 @@ func newAnalyzeCommand(
 			"Use --view for one local PDF or supported image. The browser uses the complete response, " +
 			"independently of output format. For PDFs, an adjacent <PDF>.labels.json is loaded automatically. " +
 			"The local viewer runs until Ctrl+C.\n" +
+			"When an existing result is skipped, --view opens the saved JSON at the planned output path " +
+			"without reanalyzing.\n" +
 			"The Viewer page is bundled with this extension; no resource download or update check is needed.",
 		Example: `  azd ai cu analyze invoice.pdf
     Analyze one file using the configured analyzer, or prebuilt-layout if unset.
@@ -76,7 +78,11 @@ func newAnalyzeCommand(
     Pretty-print Markdown and tables in the terminal; wide tables use labeled cards.
 
   azd ai cu analyze invoice.pdf --analyzer prebuilt-invoice --view
-    Analyze and view a local file; compare an adjacent invoice.pdf.labels.json when present.`,
+    Analyze and view a local file; compare an adjacent invoice.pdf.labels.json when present.
+
+  azd ai cu analyze invoice.pdf --analyzer prebuilt-invoice --view \
+    --output json --output-file invoice.pdf.result.json --on-existing skip
+    Open existing JSON without reanalyzing, or analyze once and save the result if the file is absent.`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return exterrors.FromError(runAnalyzeCommand(cmd, extCtx, open, openViewer, options, args))
 		},
@@ -203,9 +209,7 @@ func runAnalyzeCommand(
 	var view analyzeViewer
 	if options.view {
 		if plan.Outputs[0].Skipped {
-			return commandError(exterrors.CodeConflictingArguments,
-				"--view cannot display a new result when --on-existing skip skips this analysis.",
-				"Choose a new output path, use --on-existing reanalyze, or omit --view.")
+			return viewSkippedAnalysis(cmd, extCtx.OutputFormat, plan, options, openViewer)
 		}
 		view, err = openViewer(ctx, inputs[0], cmd.ErrOrStderr())
 		if err != nil {
