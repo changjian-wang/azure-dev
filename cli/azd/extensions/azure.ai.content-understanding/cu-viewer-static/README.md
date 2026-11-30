@@ -8,12 +8,12 @@ not served to the browser.
 ## Current source
 
 - Repository: cu-viewer.
-- Source commit: `98a7cd09cb9e98359d9b27b67ef23bd096037f30` on `feature/cu-analyze-view`.
+- Source commit: `93598f62795ce63c8b6e78835b5ff21450bed015` on `feature/cu-analyze-view`.
 - Frontend package version: `0.0.0` (local preview source, not a published npm dependency).
 - Build command: `npm run build:viewer`, using Node.js 22.23.5 and the unchanged npm lockfile.
-- Imported on: 2026-11-25.
+- Imported on: 2026-11-30.
 - Payload: 229 plain files, including the root licenses.
-- Payload index SHA-256: `cef58d5acadf861049fc930d85560477837b228e2d371cde4d8101e1b0cbcc0d`.
+- Payload index SHA-256: `6cc0c4883fac7bb6532a3599a62b7d7372b7e9d0f00f1e496d45a54c415987f9`.
 - Index format: UTF-8 entries sorted by relative POSIX path, each containing the path, NUL, lowercase file SHA-256 and LF. Only served payload files are included, not this README or Go source.
 
 This local preview includes the header-free shell, pointer-transparent temporary
@@ -75,6 +75,11 @@ marker or a confidence judgment. Missing values use gray italic `Not labelled`
 on the label side and `Not returned` on the extraction side without changing
 comparison status or confidence. Value hover hints use short lines for
 confidence and source review, with a comparison status only in comparison mode.
+
+Escape clears a mouse-selected field without adding a focus outline to its
+still-focused name or value, including label, extracted and array values.
+Subsequent keyboard input restores the visible outline; an existing keyboard
+focus outline stays visible when clearing a selection.
 
 Paired array tables share bidirectional horizontal scrolling and restore one
 column position within the available range after tab switches or collapse.
