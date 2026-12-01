@@ -477,6 +477,12 @@ the pointer leaves the actual field/source region. They appear below the source
 when possible and above it if there is not enough room below, without scrolling
 the document. Clicking keeps selection, not a persistent popup; keyboard focus
 previews and Escape remain available.
+
+In the label and comparison views, hovering the whitespace in the **Field Name**
+cell previews the same source as hovering the name itself. The reorder handle
+and expand button do not trigger this preview. The value columns continue to
+preview their own sources.
+
 Use results or full-value details to scroll and copy long values. Objects start
 collapsed and nonempty tables expanded. Fields Settings includes **Collapse all
 object fields** and **Expand all object values**, including nested objects.

@@ -8,13 +8,15 @@ not served to the browser.
 ## Current source
 
 - Repository: cu-viewer.
-- Source commit: `6822da92bf6f68446bb800bf6162954ba7d3e382` on `feature/cu-analyze-view`.
-- Included changes: Source flyouts flip above their anchor when there is not enough room below. Result previews `source` regions on hover and locates them on row click. Result and full-text search show the count between the arrows; the full-text arrows do not select the body.
+- Source commit: `aac107f7d9396f7bf68532f1f383f3f5a3b2dc50` on `feature/cu-analyze-view`.
+- Included changes: Field Name whitespace in the label and comparison views previews the same source as the field name; value columns still preview their own sources.
+  Source flyouts flip above their anchor when there is not enough room below. Result previews `source` regions on hover and locates them on row click.
+  Result and full-text search show the count between the arrows; the full-text arrows do not select the body.
 - Frontend package version: `0.0.0` (local preview source, not a published npm dependency).
 - Build command: `npm run build:viewer`, using Node.js 22.23.5 and the unchanged npm lockfile.
 - Imported on: 2026-12-01.
 - Payload: 229 plain files, including the root licenses.
-- Payload index SHA-256: `a914fec097af6b4de190b2a79b8d8207a20a67b9fb9259f5b7588c6eeb17199b`.
+- Payload index SHA-256: `ccf35bbcbc74f05e6753a7ca193bed1ec4cc81f200b21ce6ae129d44dd6ea979`.
 - Index format: UTF-8 entries sorted by relative POSIX path, each containing the path, NUL, lowercase file SHA-256 and LF. Only served payload files are included, not this README or Go source.
 
 This local preview includes the header-free shell, pointer-transparent temporary
