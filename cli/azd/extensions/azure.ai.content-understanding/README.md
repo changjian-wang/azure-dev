@@ -267,7 +267,11 @@ Confidence column and single array table remain; no Label column, matching color
 or comparison counters are added. Images and other result views keep their
 existing appearance.
 
-In Result, hovering a `spans` array or entry, or focusing its expand button,
+In Result, search finds matches in collapsed nodes and across collection pages.
+The toolbar shows the current match and total between the **Previous match** and
+**Next match** buttons. Use either button to cycle through the matches.
+
+Hovering a `spans` array or entry in Result, or focusing its expand button,
 shows a Fields-style pointed popup with the referenced Markdown text only.
 Escape or scrolling dismisses it; the original span offsets and result JSON
 remain unchanged.

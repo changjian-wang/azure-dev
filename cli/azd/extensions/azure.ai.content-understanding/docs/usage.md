@@ -473,8 +473,10 @@ becomes the default; other available views remain valid fallbacks. Source-table
 requests do not select a hidden Fields tab or create extracted fields.
 
 Field/source previews are transparent to mouse hits and dismiss immediately when
-the pointer leaves the actual field/source region. Clicking keeps selection,
-not a persistent popup; keyboard focus previews and Escape remain available.
+the pointer leaves the actual field/source region. They appear below the source
+when possible and above it if there is not enough room below, without scrolling
+the document. Clicking keeps selection, not a persistent popup; keyboard focus
+previews and Escape remain available.
 Use results or full-value details to scroll and copy long values. Objects start
 collapsed and nonempty tables expanded. Fields Settings includes **Collapse all
 object fields** and **Expand all object values**, including nested objects.
@@ -497,6 +499,23 @@ Info replaces Metadata and shows metadata from all contents, usage, infos and
 warnings in a read-only hierarchy. It appears when any of these properties is
 returned, preserves explicit empty values, and provides settings to collapse or
 expand groups. The original response remains unchanged in Result.
+
+In Result, search finds matches in collapsed nodes and across collection pages.
+The current match and total appear between **Previous match** and **Next match**.
+Use the buttons, or press **Shift+Enter** or **Enter** in the search field, to
+cycle through matches.
+
+**View Full Text** uses the same layout. Its arrows jump between matches without
+selecting the body; text can still be selected manually.
+
+Hover or focus a `source` row in Result to preview each valid region on the
+current page with dashed outlines. Click anywhere on the row to go directly
+to the source: the current page if it contains any regions, or the first
+available page in source order. Selecting coordinate text or choosing
+**View Full Text** does not locate the row. The regions are pinned with solid
+outlines and the row is marked with a checkmark. Press **Escape** to clear the highlight.
+This works for fields, OCR lines, table cells, and other source rows. Invalid
+coordinates and missing pages do not trigger navigation.
 
 Result span previews use Fields-style pointed popups instead of native browser
 tooltips. Hover a `spans` array or entry, or focus its expand button, to see only

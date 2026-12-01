@@ -8,12 +8,13 @@ not served to the browser.
 ## Current source
 
 - Repository: cu-viewer.
-- Source commit: `93598f62795ce63c8b6e78835b5ff21450bed015` on `feature/cu-analyze-view`.
+- Source commit: `6822da92bf6f68446bb800bf6162954ba7d3e382` on `feature/cu-analyze-view`.
+- Included changes: Source flyouts flip above their anchor when there is not enough room below. Result previews `source` regions on hover and locates them on row click. Result and full-text search show the count between the arrows; the full-text arrows do not select the body.
 - Frontend package version: `0.0.0` (local preview source, not a published npm dependency).
 - Build command: `npm run build:viewer`, using Node.js 22.23.5 and the unchanged npm lockfile.
-- Imported on: 2026-11-30.
+- Imported on: 2026-12-01.
 - Payload: 229 plain files, including the root licenses.
-- Payload index SHA-256: `6cc0c4883fac7bb6532a3599a62b7d7372b7e9d0f00f1e496d45a54c415987f9`.
+- Payload index SHA-256: `a914fec097af6b4de190b2a79b8d8207a20a67b9fb9259f5b7588c6eeb17199b`.
 - Index format: UTF-8 entries sorted by relative POSIX path, each containing the path, NUL, lowercase file SHA-256 and LF. Only served payload files are included, not this README or Go source.
 
 This local preview includes the header-free shell, pointer-transparent temporary
@@ -37,9 +38,18 @@ numbers, click-to-locate navigation and the `No source region` status remain.
 
 Result uses one paged JSON tree for all input sizes, retaining node expansion,
 collection pages and scroll across Tab/content changes in the same response.
-Replacing source/result/labels resets these in-memory choices. The Result footer
-provides search across collapsed nodes and collection pages, plus bulk expand
-and collapse controls. Span hover/focus
+Replacing source/result/labels resets these in-memory choices. The Result toolbar
+searches across collapsed nodes and collection pages. It shows the current
+match and total between Previous match and Next match buttons, using the same
+navigation style as Fields. The buttons wrap at either end. The toolbar also
+provides bulk expand and collapse controls. Hovering or focusing a `source`
+row previews every valid region on the displayed page with dashed outlines.
+Clicking the row, including its coordinates and trailing space, navigates
+directly to the regions, preferring the current page or the first available
+page in source order. The regions are pinned with solid outlines and the row
+is marked with a checkmark. Selecting text or choosing **View Full Text** does
+not locate the row. This works for fields, OCR lines, table cells and other
+`source` rows without changing the saved JSON. Span hover/focus
 previews use Fields-style pointed popups showing only their own content's raw
 Markdown value, without offset, length or encoding labels. They use
 codePoint/utf16/utf8 offsets (codePoint when omitted), retain explicit invalid-range
@@ -47,9 +57,10 @@ and missing-content text, stay inside the viewport, and dismiss on Escape or scr
 The popup prefers the right of the span and places itself above or below the
 expanded entry when needed, clear of offset and length. Adjacent span fragments
 use one newline without an extra blank line; original line breaks remain unchanged.
-The full-string modal searches the complete displayed JSON literal, counts and
-cycles through case-insensitive literal matches, and supports Enter/Shift+Enter
-and local Ctrl/Command+F. Cancellable sparse indexing and visible-only merged
+The full-string modal searches the complete displayed JSON literal. It shows
+the count between the arrows, which cycle through case-insensitive matches
+without selecting the body. Enter/Shift+Enter and local Ctrl/Command+F remain
+available. Cancellable sparse indexing and visible-only merged
 highlights preserve virtualization and syntax colors; Copy still uses the
 original value. These Result changes do not alter PDF/labels/Fields/Legend.
 
@@ -103,8 +114,11 @@ The low-confidence Legend example shows a value with its matching fill plus
 the red border, not an empty white state. PDF Fields interaction strokes restore
 `#8063B5`/`#5B21B6` and leave 3 CSS px around confidence edges, including their
 antialiasing. Raw source geometry and hit targets are unchanged. Flyout headings
-and arrows use the old purple `#E5DAFF` with `#4C1D95` heading text, independent
-of value state. In comparison previews, returned extraction values use the same
+and their adjacent arrows use purple `#E5DAFF` with `#4C1D95` heading text,
+independent of value state. A flyout that cannot fit below its source appears
+above it when there is enough room. Its arrow follows the bottom edge and
+matches the body. Hovering does not move the document. In comparison previews,
+returned extraction values use the same
 fill as their Fields values, including object summaries and cells. Unlabeled
 PDF previews, label values, and missing placeholders stay plain, and preview
 values do not receive confidence outlines.
