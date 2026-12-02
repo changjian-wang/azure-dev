@@ -8,8 +8,9 @@ not served to the browser.
 ## Current source
 
 - Repository: cu-viewer.
-- Source commit: `c7e9615bdd14cedc23f1cdd5f20616082736215c` on `feature/cu-analyze-view`.
-- Included changes: Selecting a field in Fields and switching to Result reveals its original JSON node. Result and View Full Text can jump directly to a match number. Result source regions use filled highlights. Hovering can temporarily scroll to an offscreen source or preview another page; clicking pins the location.
+- Source commit: `dffbcf3dd5a916268f55c926f5e6fe08f8d77582` on `feature/cu-analyze-view`.
+- Included changes: Result previews single `span` objects as well as `spans` arrays and entries throughout each content.
+  Selecting a field in Fields and switching to Result reveals its original JSON node. Result and View Full Text can jump directly to a match number. Result source regions use filled highlights. Hovering can temporarily scroll to an offscreen source or preview another page; clicking pins the location.
   Field Name whitespace in the label and comparison views previews the same source as the field name; value columns still preview their own sources.
   Source flyouts flip above their anchor when there is not enough room below. Result previews `source` regions on hover and locates them on row click.
   Result and full-text search show the count between the arrows; the full-text arrows do not select the body.
@@ -17,7 +18,7 @@ not served to the browser.
 - Build command: `npm run build:viewer`, using Node.js 22.23.5 and the unchanged npm lockfile.
 - Imported on: 2026-12-02.
 - Payload: 229 plain files, including the root licenses.
-- Payload index SHA-256: `59089d827bf3f00496cb14062e2fcc5dd46ad00e139eb025499783bcbeab72d7`.
+- Payload index SHA-256: `9c81d6a120507cbc06886e7fbadc545dc9bbd549f512fc00c39699c6d5c6b537`.
 - Index format: UTF-8 entries sorted by relative POSIX path, each containing the path, NUL, lowercase file SHA-256 and LF. Only served payload files are included, not this README or Go source.
 
 This local preview includes the header-free shell, pointer-transparent temporary
@@ -63,9 +64,10 @@ including its coordinates and trailing space, or pressing Enter on its locate
 button pins the target page and regions with a darker fill, solid outlines and
 a checkmark. Selecting text or choosing **View Full Text** does not pin the row.
 The fill leaves source text visible. This works for fields, OCR lines, table cells and other
-`source` rows without changing the saved JSON. Span hover/focus
-previews use Fields-style pointed popups showing only their own content's raw
-Markdown value, without offset, length or encoding labels. They use
+`source` rows without changing the saved JSON. Single `span` objects, `spans`
+arrays and entries preview the containing content's raw Markdown on hover or
+focus, including OCR words and spans under `styles`. The Fields-style pointed
+popups omit offset, length and encoding labels. They use
 codePoint/utf16/utf8 offsets (codePoint when omitted), retain explicit invalid-range
 and missing-content text, stay inside the viewport, and dismiss on Escape or scroll.
 The popup prefers the right of the span and places itself above or below the

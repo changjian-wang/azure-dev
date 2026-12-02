@@ -538,8 +538,9 @@ lines, table cells, and other source rows. Invalid coordinates and missing
 pages do not trigger navigation.
 
 Result span previews use Fields-style pointed popups instead of native browser
-tooltips. Hover a `spans` array or entry, or focus its expand button, to see only
-the referenced Markdown text. The popup stays inside the viewport, supports
+tooltips. Hover a single `span`, a `spans` array or one of its entries, or focus
+its expand button, to see the Markdown text from the same content. This works
+for OCR words and spans under `styles` as well. The popup stays inside the viewport, supports
 Escape and scroll dismissal, and does not change the original offsets, lengths
 or JSON. Unicode encodings and invalid-range warnings remain supported.
 
