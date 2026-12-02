@@ -506,22 +506,36 @@ warnings in a read-only hierarchy. It appears when any of these properties is
 returned, preserves explicit empty values, and provides settings to collapse or
 expand groups. The original response remains unchanged in Result.
 
+Select a field in **Fields**, such as `BillingAddress`, and switch directly to
+**Result** to scroll to and highlight its original JSON node in the current
+content. The node opens to show its immediate properties, without expanding
+children such as `spans`. In comparisons the Viewer opens the extracted field;
+if only a label exists, it keeps the previous Result position. The jump happens
+once and leaves the PDF page, zoom, and scroll position unchanged.
+
 In Result, search finds matches in collapsed nodes and across collection pages.
-The current match and total appear between **Previous match** and **Next match**.
-Use the buttons, or press **Shift+Enter** or **Enter** in the search field, to
-cycle through matches.
+The current match number is editable between **Previous match** and **Next
+match**; the total is read-only. Enter a match number and press **Enter** to
+jump to it without changing the PDF page. Invalid input shows the valid range
+and leaves the current match selected. Use the buttons, or press **Shift+Enter**
+or **Enter** in the search field, to cycle through matches.
 
-**View Full Text** uses the same layout. Its arrows jump between matches without
-selecting the body; text can still be selected manually.
+**View Full Text** uses the same match-number input and arrow controls. Jumping
+between matches does not select the body; text can still be selected manually.
 
-Hover or focus a `source` row in Result to preview each valid region on the
-current page with dashed outlines. Click anywhere on the row to go directly
-to the source: the current page if it contains any regions, or the first
-available page in source order. Selecting coordinate text or choosing
-**View Full Text** does not locate the row. The regions are pinned with solid
-outlines and the row is marked with a checkmark. Press **Escape** to clear the highlight.
-This works for fields, OCR lines, table cells, and other source rows. Invalid
-coordinates and missing pages do not trigger navigation.
+Hover over a `source` row in Result to preview each valid region with light
+purple fill and dashed outlines. If the region is offscreen on the current
+page, only the PDF pane scrolls it into view. If the current page has no source region,
+hovering for about 300 ms opens the first available source page temporarily.
+Move away to restore the previous page, zoom, scroll position, and pinned
+highlight. Keyboard focus alone does not scroll or change pages.
+
+Click the row, or press **Enter** on its locate button, to pin the page and its
+regions with a darker fill and solid outlines. Press **Escape** to clear the
+highlight. The fill leaves source text visible. Selecting coordinate text or
+choosing **View Full Text** does not pin the row. This works for fields, OCR
+lines, table cells, and other source rows. Invalid coordinates and missing
+pages do not trigger navigation.
 
 Result span previews use Fields-style pointed popups instead of native browser
 tooltips. Hover a `spans` array or entry, or focus its expand button, to see only

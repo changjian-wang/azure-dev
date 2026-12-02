@@ -8,15 +8,16 @@ not served to the browser.
 ## Current source
 
 - Repository: cu-viewer.
-- Source commit: `aac107f7d9396f7bf68532f1f383f3f5a3b2dc50` on `feature/cu-analyze-view`.
-- Included changes: Field Name whitespace in the label and comparison views previews the same source as the field name; value columns still preview their own sources.
+- Source commit: `c7e9615bdd14cedc23f1cdd5f20616082736215c` on `feature/cu-analyze-view`.
+- Included changes: Selecting a field in Fields and switching to Result reveals its original JSON node. Result and View Full Text can jump directly to a match number. Result source regions use filled highlights. Hovering can temporarily scroll to an offscreen source or preview another page; clicking pins the location.
+  Field Name whitespace in the label and comparison views previews the same source as the field name; value columns still preview their own sources.
   Source flyouts flip above their anchor when there is not enough room below. Result previews `source` regions on hover and locates them on row click.
   Result and full-text search show the count between the arrows; the full-text arrows do not select the body.
 - Frontend package version: `0.0.0` (local preview source, not a published npm dependency).
 - Build command: `npm run build:viewer`, using Node.js 22.23.5 and the unchanged npm lockfile.
-- Imported on: 2026-12-01.
+- Imported on: 2026-12-02.
 - Payload: 229 plain files, including the root licenses.
-- Payload index SHA-256: `ccf35bbcbc74f05e6753a7ca193bed1ec4cc81f200b21ce6ae129d44dd6ea979`.
+- Payload index SHA-256: `59089d827bf3f00496cb14062e2fcc5dd46ad00e139eb025499783bcbeab72d7`.
 - Index format: UTF-8 entries sorted by relative POSIX path, each containing the path, NUL, lowercase file SHA-256 and LF. Only served payload files are included, not this README or Go source.
 
 This local preview includes the header-free shell, pointer-transparent temporary
@@ -40,17 +41,28 @@ numbers, click-to-locate navigation and the `No source region` status remain.
 
 Result uses one paged JSON tree for all input sizes, retaining node expansion,
 collection pages and scroll across Tab/content changes in the same response.
-Replacing source/result/labels resets these in-memory choices. The Result toolbar
-searches across collapsed nodes and collection pages. It shows the current
-match and total between Previous match and Next match buttons, using the same
-navigation style as Fields. The buttons wrap at either end. The toolbar also
-provides bulk expand and collapse controls. Hovering or focusing a `source`
-row previews every valid region on the displayed page with dashed outlines.
-Clicking the row, including its coordinates and trailing space, navigates
-directly to the regions, preferring the current page or the first available
-page in source order. The regions are pinned with solid outlines and the row
-is marked with a checkmark. Selecting text or choosing **View Full Text** does
-not locate the row. This works for fields, OCR lines, table cells and other
+Replacing source/result/labels resets these in-memory choices. After a selection
+in Fields, switching directly to Result opens the matching path and page for the
+current content, scrolls to the field, and highlights it. The field's immediate
+properties are shown without recursively expanding children such as `spans`.
+This one-time jump preserves search, other branches, and the PDF position. In
+comparison mode it uses the extracted field; label-only fields do not jump.
+The Result toolbar
+searches across collapsed nodes and collection pages. An editable match number
+and read-only total appear between the Previous match and Next match buttons,
+following the PDF page controls. Enter jumps directly to a valid match number
+without changing the PDF page. The buttons wrap at either end. The toolbar also
+provides bulk expand and collapse controls. Hovering over a `source` row fills
+each current-page region with light purple and a dashed outline. If a region
+is offscreen on the current page, the PDF scrolls it into view temporarily.
+If the source is on a different page, hovering for about 300 ms opens a
+temporary preview. Moving away restores the original page, zoom, scroll
+position and pinned highlight. Keyboard focus alone does not scroll or change
+pages. Clicking the row,
+including its coordinates and trailing space, or pressing Enter on its locate
+button pins the target page and regions with a darker fill, solid outlines and
+a checkmark. Selecting text or choosing **View Full Text** does not pin the row.
+The fill leaves source text visible. This works for fields, OCR lines, table cells and other
 `source` rows without changing the saved JSON. Span hover/focus
 previews use Fields-style pointed popups showing only their own content's raw
 Markdown value, without offset, length or encoding labels. They use
@@ -59,9 +71,9 @@ and missing-content text, stay inside the viewport, and dismiss on Escape or scr
 The popup prefers the right of the span and places itself above or below the
 expanded entry when needed, clear of offset and length. Adjacent span fragments
 use one newline without an extra blank line; original line breaks remain unchanged.
-The full-string modal searches the complete displayed JSON literal. It shows
-the count between the arrows, which cycle through case-insensitive matches
-without selecting the body. Enter/Shift+Enter and local Ctrl/Command+F remain
+The full-string modal searches the complete displayed JSON literal. It uses
+the same match-number input and arrows to jump or cycle through case-insensitive
+matches without selecting the body. Enter/Shift+Enter in the search field and local Ctrl/Command+F remain
 available. Cancellable sparse indexing and visible-only merged
 highlights preserve virtualization and syntax colors; Copy still uses the
 original value. These Result changes do not alter PDF/labels/Fields/Legend.
