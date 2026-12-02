@@ -432,22 +432,19 @@ analysis without resource preparation or the local service.
 
 #### Open a saved analysis
 
-Use `azd ai cu view` to open the original source and its complete saved JSON in
-the same bundled Viewer without sign-in or another CU request. Supply the two
-SHA-256 digests recorded together when the analysis result was saved.
+Use `analyze --view` with the original source, its saved JSON output path, and
+`--on-existing skip`. When the file already exists, the Viewer opens it without
+signing in or sending another CU request.
 
 ```bash
-azd ai cu view "invoice.pdf" --result-file "invoice.pdf.result.json" \
-  --source-sha256 "$source_sha256" --result-sha256 "$result_sha256"
+azd ai cu analyze "invoice.pdf" --view --output json \
+  --output-file "invoice.pdf.result.json" --on-existing skip
 ```
 
-Changing the PDF does not make an older result valid. Use digests from the
-verified pair, not digests computed from arbitrarily paired files. The result
-must be the successful JSON response, at most 64 MiB. The command keeps unknown
-fields and original JSON values and loads a valid adjacent PDF label file when
-present. Missing or mismatched inputs and unreadable labels are errors; nothing
-is reanalyzed or written to the source files. Viewer field-order preferences work
-as in `analyze --view`. Press `Ctrl+C` to stop the local session.
+Use the complete successful JSON saved for that exact source, at most 64 MiB,
+in a trusted local directory. Check that the output file exists before running
+the command if you only want offline viewing: `skip` does not prevent analysis
+when no output exists. Press `Ctrl+C` to stop the local session.
 
 #### Viewer preferences
 

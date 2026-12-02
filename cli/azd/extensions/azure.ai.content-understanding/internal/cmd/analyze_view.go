@@ -5,10 +5,11 @@ package cmd
 
 import (
 	"context"
-	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"io"
+	"strings"
+	"unicode/utf8"
 
 	"azure.ai.content-understanding/internal/analysis"
 	"azure.ai.content-understanding/internal/cuclient"
@@ -19,8 +20,9 @@ import (
 	"github.com/spf13/cobra"
 )
 
+const maxSavedResultBytes = 64 * 1024 * 1024
+
 type analyzeViewer interface {
-	ValidateSavedSource(context.Context, [sha256.Size]byte) error
 	Show(context.Context, json.RawMessage, viewer.FieldOrderStore) error
 	Close() error
 }
@@ -91,4 +93,33 @@ func viewSkippedAnalysis(
 		return err
 	}
 	return session.Show(ctx, response, fieldOrders)
+}
+
+func savedResultAnalyzer(raw []byte) (string, error) {
+	var response struct {
+		Status string `json:"status"`
+		Result struct {
+			AnalyzerID string `json:"analyzerId"`
+			APIVersion string `json:"apiVersion"`
+			Contents   []struct {
+				Kind string `json:"kind"`
+			} `json:"contents"`
+		} `json:"result"`
+	}
+	if utf8.Valid(raw) && json.Unmarshal(raw, &response) == nil &&
+		strings.EqualFold(response.Status, "Succeeded") && len(response.Result.Contents) > 0 &&
+		cuclient.ValidateAnalyzerID(response.Result.AnalyzerID) == nil {
+		api := response.Result.APIVersion
+		normalized, versionErr := cuclient.NormalizeAPIVersion(api)
+		hasKinds := true
+		for _, content := range response.Result.Contents {
+			hasKinds = hasKinds && strings.TrimSpace(content.Kind) != ""
+		}
+		if versionErr == nil && normalized == api && hasKinds {
+			return response.Result.AnalyzerID, nil
+		}
+	}
+	return "", commandError(exterrors.CodeViewerResultInvalid,
+		"The saved response is not a complete successful analysis with an analyzer, API version, and content.",
+		"Select the full JSON saved by analyze --output json, without an extra wrapper or edits.")
 }

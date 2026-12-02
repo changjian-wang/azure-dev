@@ -89,6 +89,7 @@ func TestUsageErrors(t *testing.T) {
 		{"metadata arguments", []string{"metadata", "extra"}},
 		{"removed label command", []string{"label", "show", "invoice.pdf"}},
 		{"removed label alias", []string{"label", "view", "invoice.pdf"}},
+		{"removed standalone Viewer command", []string{"view", "--help"}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			stdout, stderr, err := executeRoot(t, tt.args...)
