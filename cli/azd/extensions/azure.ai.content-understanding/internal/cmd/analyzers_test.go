@@ -16,6 +16,7 @@ import (
 
 	"azure.ai.content-understanding/internal/config"
 	"azure.ai.content-understanding/internal/cuclient"
+	"azure.ai.content-understanding/internal/extensionidentity"
 	"azure.ai.content-understanding/internal/exterrors"
 	"azure.ai.content-understanding/internal/testutil"
 
@@ -570,7 +571,7 @@ func TestAnalyzerHelpAndMetadataAreOffline(t *testing.T) {
 		stdout, stderr, err := executeRoot(t, "analyzer", action, "--help")
 		require.NoError(t, err)
 		assert.Contains(t, stdout, "--endpoint")
-		assert.Contains(t, stdout, "azd ai cu analyzer "+action)
+		assert.Contains(t, stdout, extensionidentity.Command+" analyzer "+action)
 		assert.Empty(t, stderr)
 	}
 	stdout, stderr, err := executeRoot(t, "metadata")

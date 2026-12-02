@@ -1,15 +1,18 @@
 # yaml-language-server: $schema=https://raw.githubusercontent.com/Azure/azure-dev/refs/heads/main/cli/azd/extensions/extension.schema.json
+
+# Run go generate . to synchronize id, namespace and usage from the extension name.
+
 capabilities:
     - custom-commands
     - metadata
 description: Extension for Azure Content Understanding. (Preview)
 displayName: Azure Content Understanding (Preview)
-id: azure.ai.content-understanding
+id: azure.ai.content-understanding-pr
 language: go
-namespace: ai.cu
+namespace: ai.cu-pr
 requiredAzdVersion: '>=1.37.0'
 tags:
     - ai
     - content-understanding
-usage: azd ai cu <command> [options]
+usage: azd ai cu-pr <command> [options]
 version: 0.1.2-preview

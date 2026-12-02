@@ -16,6 +16,7 @@ import (
 	"testing"
 
 	"azure.ai.content-understanding/internal/cuclient"
+	"azure.ai.content-understanding/internal/extensionidentity"
 	"azure.ai.content-understanding/internal/infra"
 	"azure.ai.content-understanding/internal/testutil"
 
@@ -106,7 +107,7 @@ func TestInfraGeneratePromptCancellation(t *testing.T) {
 	target := filepath.Join(testutil.TempDir(t), "project")
 	stdout, _, err := executeInfra(t, host, "infra", "generate", "-d", target, "--models", "none")
 	require.ErrorIs(t, err, context.Canceled)
-	assert.Contains(t, stdout, "`azd ai cu infra generate` generates an azd template.")
+	assert.Contains(t, stdout, "`"+extensionidentity.Command+" infra generate` generates an azd template.")
 	assert.Contains(t, stdout, "It doesn't create any Azure resources itself")
 	assert.NotContains(t, stdout, "Generated project:")
 	assert.NotContains(t, stdout, "Next steps:")
@@ -122,7 +123,7 @@ func TestInfraGenerateOverviewBeforeSubscription(t *testing.T) {
 			showOverview := mode == "default" || mode == "explicit subscription"
 			host.onSubscription = func() {
 				if showOverview {
-					assert.Contains(t, stdout.String(), "`azd ai cu infra generate` generates an azd template.")
+					assert.Contains(t, stdout.String(), "`"+extensionidentity.Command+" infra generate` generates an azd template.")
 					assert.Contains(t, stdout.String(), "It doesn't create any Azure resources itself")
 					assert.Contains(t, stdout.String(), "Choose the Azure subscription used to provision resources")
 				} else {
@@ -169,7 +170,7 @@ func TestInfraGenerateOutputModes(t *testing.T) {
 			require.NoError(t, err)
 			assert.Empty(t, stderr)
 			assert.Empty(t, host.prompts)
-			assert.NotContains(t, stdout, "`azd ai cu infra generate` generates an azd template.")
+			assert.NotContains(t, stdout, "`"+extensionidentity.Command+" infra generate` generates an azd template.")
 			switch format {
 			case "json":
 				var result map[string]json.RawMessage
@@ -276,7 +277,7 @@ func TestInfraGenerateNextStepWording(t *testing.T) {
 			assert.Contains(t, stdout, "azd up    # "+test.action)
 			assert.Contains(t, stdout,
 				"The post-provision hook prints verified Content Understanding setup and test commands.")
-			assert.Contains(t, stdout, "azd ai cu doctor")
+			assert.Contains(t, stdout, extensionidentity.Command+" doctor")
 		})
 	}
 }
@@ -332,7 +333,7 @@ func TestInfraGenerateSectionsAndActionColors(t *testing.T) {
 					assert.NotContains(t, text, "\x1b")
 				} else {
 					if mode == "default" {
-						assert.Contains(t, text, "`\x1b[94mazd ai cu infra generate\x1b[0m`")
+						assert.Contains(t, text, "`\x1b[94m"+extensionidentity.Command+" infra generate\x1b[0m`")
 						assert.Contains(t, text, "`\x1b[94mprebuilt-invoice\x1b[0m`")
 						assert.Contains(t, text, "`\x1b[94mazd up\x1b[0m`")
 					}
@@ -340,7 +341,7 @@ func TestInfraGenerateSectionsAndActionColors(t *testing.T) {
 					assert.Contains(t, text,
 						"\x1b[94mazd up\x1b[0m\x1b[90m    # "+
 							"provisions a Microsoft Foundry resource without model deployments\x1b[0m")
-					assert.Contains(t, text, "\n\n\x1b[94mRun azd ai cu doctor afterwards")
+					assert.Contains(t, text, "\n\n\x1b[94mRun "+extensionidentity.Command+" doctor afterwards")
 					assert.NotContains(t, text, "\x1b[94mGenerated")
 				}
 			}
@@ -883,12 +884,12 @@ func TestInfraGenerationThroughHostRPC(t *testing.T) {
 			stdout, stderr, err := executeRoot(t, "infra", "generate", "-d", target, "--models", "none")
 			assert.Empty(t, stderr)
 			assert.Contains(t, stdout, "Azure subscription: Subscription (sub)")
-			assert.Contains(t, stdout, "`azd ai cu infra generate` generates an azd template.")
+			assert.Contains(t, stdout, "`"+extensionidentity.Command+" infra generate` generates an azd template.")
 			assert.Contains(t, stdout, "It doesn't create any Azure resources itself")
 			if stage == "success" {
 				require.NoError(t, err)
 				assert.Contains(t, stdout, "Environment: chosen")
-				assert.Contains(t, stdout, "azd ai cu doctor")
+				assert.Contains(t, stdout, extensionidentity.Command+" doctor")
 				// #nosec G304 -- Reads a generated test-owned environment.
 				body, err := os.ReadFile(filepath.Join(target, "infra", "main.parameters.json"))
 				require.NoError(t, err)

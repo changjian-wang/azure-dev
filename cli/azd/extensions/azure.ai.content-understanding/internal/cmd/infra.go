@@ -15,6 +15,7 @@ import (
 
 	"azure.ai.content-understanding/internal/config"
 	"azure.ai.content-understanding/internal/cuclient"
+	"azure.ai.content-understanding/internal/extensionidentity"
 	"azure.ai.content-understanding/internal/exterrors"
 	"azure.ai.content-understanding/internal/infra"
 
@@ -144,8 +145,8 @@ func runInfraGenerate(
 	showGuidance := !extCtx.NoPrompt && extCtx.OutputFormat != "json" && extCtx.OutputFormat != "none"
 	if showGuidance {
 		if _, err := fmt.Fprintf(cmd.OutOrStdout(),
-			guidanceText(extCtx.OutputFormat, "`azd ai cu infra generate` -> %s\n\n"+
-				"`azd ai cu infra generate` generates an azd template. After the Microsoft Foundry resource "+
+			guidanceText(extCtx.OutputFormat, "`"+extensionidentity.Command+" infra generate` -> %s\n\n"+
+				"`"+extensionidentity.Command+" infra generate` generates an azd template. After the Microsoft Foundry resource "+
 				"is provisioned, its post-provision script can optionally deploy supported chat completion "+
 				"and embeddings models for prebuilt analyzers such as `prebuilt-invoice` and for custom analyzers.\n"+
 				"It doesn't create any Azure resources itself - you run `azd up` afterwards "+
@@ -255,7 +256,7 @@ func runInfraGenerate(
 	}
 	summary.WriteString("\nThe post-provision hook prints verified Content Understanding setup and test commands.\n\n")
 	summary.WriteString(actionText(extCtx.OutputFormat,
-		"Run azd ai cu doctor afterwards to check the selected environment.") + "\n")
+		"Run "+extensionidentity.Command+" doctor afterwards to check the selected environment.") + "\n")
 	if _, err := fmt.Fprint(cmd.OutOrStdout(), summary.String()); err != nil {
 		return fmt.Errorf("write infrastructure summary: %w", err)
 	}
@@ -355,7 +356,7 @@ func runInfraPost(cmd *cobra.Command, extCtx *azdext.ExtensionContext, open infr
 	if !result.Succeeded {
 		return &cuclient.Error{Kind: cuclient.ErrorService, Code: "postprovision_configuration_failed",
 			Message:    "Azure provisioning completed, but required CU configuration is incomplete.",
-			Suggestion: "Run azd ai cu doctor in the selected environment, repair configuration, and rerun azd up."}
+			Suggestion: "Run " + extensionidentity.Command + " doctor in the selected environment, repair configuration, and rerun azd up."}
 	}
 	return writeServiceResult(cmd, extCtx.OutputFormat, result)
 }

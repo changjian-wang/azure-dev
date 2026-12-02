@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 
 	"azure.ai.content-understanding/internal/config"
+	"azure.ai.content-understanding/internal/extensionidentity"
 
 	"github.com/azure/azure-dev/cli/azd/pkg/azdext"
 	"github.com/spf13/cobra"
@@ -95,7 +96,7 @@ func newConfigCommand(extCtx *azdext.ExtensionContext) *cobra.Command {
 					if !found {
 						if spec.name == "get" {
 							return commandError("setting_not_found", "The requested CU user default is not set.",
-								"Set it with azd ai cu config set <name> <value>.")
+								"Set it with "+extensionidentity.Command+" config set <name> <value>.")
 						}
 						continue
 					}

@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"azure.ai.content-understanding/internal/cuclient"
+	"azure.ai.content-understanding/internal/extensionidentity"
 
 	azdconfig "github.com/azure/azure-dev/cli/azd/pkg/config"
 	"github.com/gofrs/flock"
@@ -80,7 +81,7 @@ func validateFieldOrder(order FieldOrder) error {
 }
 
 var fieldOrderConfigKeys = []string{
-	"extension", "installed", "azure.ai.content-understanding", "Viewer", "fieldOrderByAnalyzer",
+	"extension", "installed", extensionidentity.ID(), "Viewer", "fieldOrderByAnalyzer",
 }
 
 func decodeSavedFieldOrder(raw json.RawMessage) (FieldOrder, error) {

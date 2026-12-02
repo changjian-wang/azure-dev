@@ -4,6 +4,7 @@
 package infra
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -16,6 +17,7 @@ import (
 	"strings"
 	"testing"
 
+	"azure.ai.content-understanding/internal/extensionidentity"
 	"azure.ai.content-understanding/internal/testutil"
 
 	"github.com/drone/envsubst"
@@ -48,12 +50,12 @@ func TestCanonicalInfrastructureAssets(t *testing.T) {
 	for relative, expected := range golden {
 		body, err := os.ReadFile(filepath.Join(directory, relative)) // #nosec G304 -- Private test project.
 		require.NoError(t, err)
-		hash := sha256.Sum256(body)
+		hash := sha256.Sum256(bytes.ReplaceAll(body, []byte(extensionidentity.Command), []byte("azd ai cu")))
 		assert.Equal(t, expected, hex.EncodeToString(hash[:]), relative)
 	}
 	body, err := os.ReadFile(filepath.Join(directory, "README.md")) // #nosec G304 -- Private test project.
 	require.NoError(t, err)
-	assert.Contains(t, string(body), "`azd ai cu` extension")
+	assert.Contains(t, string(body), "`"+extensionidentity.Command+"` extension")
 	assert.Contains(t, string(body), "Provisioning and postprovision setup use azd / Entra ID authentication.")
 	assert.Contains(t, string(body), "`CU_API_KEY` applies only to separate CU data-plane commands")
 	assert.Contains(t, string(body), "azd env config set cu.modelSelection <selection>")
@@ -749,7 +751,7 @@ func TestGeneratedShellLaunchers(t *testing.T) {
 					}
 					body, err = os.ReadFile(log) // #nosec G304 -- Test-owned invocation log.
 					require.NoError(t, err)
-					assert.Equal(t, "ai\ncu\ninfra\n_postprovision-v1\n--environment\nprod\n", string(body))
+					assert.Equal(t, "ai\n"+extensionidentity.Name+"\ninfra\n_postprovision-v1\n--environment\nprod\n", string(body))
 				})
 			}
 		})

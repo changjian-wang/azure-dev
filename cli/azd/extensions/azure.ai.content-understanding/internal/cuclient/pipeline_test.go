@@ -16,6 +16,8 @@ import (
 	"testing"
 	"time"
 
+	"azure.ai.content-understanding/internal/extensionidentity"
+
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/log"
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/policy"
@@ -413,7 +415,7 @@ func TestActionableServiceFailureDiagnostics(t *testing.T) {
 		status     int
 		code, hint string
 	}{
-		{http.StatusNotFound, "NotFound", "azd ai cu analyzer list"},
+		{http.StatusNotFound, "NotFound", extensionidentity.Command + " analyzer list"},
 		{http.StatusConflict, "Conflict", "choose an unused analyzer ID"},
 		{http.StatusBadRequest, "private invalid code", "Check the service configuration"},
 	} {

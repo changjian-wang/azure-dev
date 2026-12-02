@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"azure.ai.content-understanding/internal/extensionidentity"
 	"azure.ai.content-understanding/internal/testutil"
 
 	"github.com/stretchr/testify/require"
@@ -84,17 +85,21 @@ func TestInstalledHostOffline(t *testing.T) {
 		return output
 	}
 	require.Contains(t, string(run(true, "version")), "1.37.0")
+	runCU := func(success bool, args ...string) []byte {
+		t.Helper()
+		return run(success, append([]string{"ai", extensionidentity.Name}, args...)...)
+	}
 	registry := map[string]any{
 		"schemaVersion": "1.0",
 		"extensions": []any{map[string]any{
-			"id": extensionID, "namespace": "ai.cu", "displayName": "CU smoke",
+			"id": extensionID, "namespace": extensionidentity.Namespace, "displayName": "CU smoke",
 			"description": "Offline installed-host smoke",
 			"versions": []any{map[string]any{
 				"version": version, "requiredAzdVersion": ">=1.37.0",
 				"capabilities": []string{"custom-commands", "metadata"},
-				"usage":        "azd ai cu <command>",
+				"usage":        extensionidentity.Usage,
 				"examples": []any{map[string]string{
-					"name": "help", "description": "Show help", "usage": "azd ai cu --help",
+					"name": "help", "description": "Show help", "usage": extensionidentity.Command + " --help",
 				}},
 				"artifacts": map[string]any{
 					runtime.GOOS + "/" + runtime.GOARCH: map[string]any{
@@ -121,13 +126,13 @@ func TestInstalledHostOffline(t *testing.T) {
 		}
 	})
 	require.Contains(t, string(run(true, "extension", "list", "--installed", "-o", "json")), extensionID)
-	require.Contains(t, string(run(true, "ai", "cu", "--help")), "analyzer")
-	run(false, "ai", "cu", "label", "show", "--help")
-	run(false, "ai", "cu", "label", "view", "--help")
-	require.Contains(t, string(run(true, "ai", "cu", "analyze", "--help")), "<PDF>.labels.json")
-	require.Contains(t, string(run(true, "ai", "cu", "infra", "generate", "--help")), "human-readable")
-	for _, args := range [][]string{{"ai", "cu", "env-var"}, {"ai", "cu", "env-var", "--help"}} {
-		help := string(run(true, args...))
+	require.Contains(t, string(runCU(true, "--help")), "analyzer")
+	runCU(false, "label", "show", "--help")
+	runCU(false, "label", "view", "--help")
+	require.Contains(t, string(runCU(true, "analyze", "--help")), "<PDF>.labels.json")
+	require.Contains(t, string(runCU(true, "infra", "generate", "--help")), "human-readable")
+	for _, args := range [][]string{{"env-var"}, {"env-var", "--help"}} {
+		help := string(runCU(true, args...))
 		require.Contains(t, help, "Supported environment variables")
 		for _, variable := range environmentVariables {
 			require.Contains(t, help, variable.Name)
@@ -135,11 +140,11 @@ func TestInstalledHostOffline(t *testing.T) {
 		}
 	}
 	environment = append(environment, "CU_API_KEY=private-smoke-key")
-	listed := string(run(true, "ai", "cu", "env-var", "list", "-o", "json"))
+	listed := string(runCU(true, "env-var", "list", "-o", "json"))
 	require.Contains(t, listed, `"name": "CU_API_KEY"`)
 	require.Contains(t, listed, `"value": "********"`)
 	require.NotContains(t, listed, "private-smoke-key")
-	keyFailure := string(run(false, "ai", "cu", "doctor",
+	keyFailure := string(runCU(false, "doctor",
 		"--endpoint", "https://resource.services.ai.azure.com", "-o", "json"))
 	require.Contains(t, keyFailure, "The CU service request could not be completed.",
 		"a signed-out host must reach the blocked HTTP transport instead of requiring Entra authentication")
@@ -160,33 +165,33 @@ func TestInstalledHostOffline(t *testing.T) {
 			"Use --assign-roles or --no-assign-roles"},
 	} {
 		target := filepath.Join(work, "not-generated", test.name)
-		args := append([]string{"ai", "cu", "infra", "generate", "--output-dir", target}, test.args...)
-		require.Contains(t, string(run(false, args...)), test.want, test.name)
+		args := append([]string{"infra", "generate", "--output-dir", target}, test.args...)
+		require.Contains(t, string(runCU(false, args...)), test.want, test.name)
 		require.NoDirExists(t, target, test.name)
 	}
 	var actual map[string]string
-	require.NoError(t, json.Unmarshal(run(true, "ai", "cu", "version", "-o", "json"), &actual))
+	require.NoError(t, json.Unmarshal(runCU(true, "version", "-o", "json"), &actual))
 	require.Equal(t, map[string]string{"name": extensionID, "version": version}, actual)
 
-	run(true, "ai", "cu", "config", "set", "CU_ENDPOINT", "https://resource.services.ai.azure.com")
+	runCU(true, "config", "set", "CU_ENDPOINT", "https://resource.services.ai.azure.com")
 	var userDefaults map[string]string
 	require.NoError(t, json.Unmarshal(run(true, "config", "get",
 		"extensions.ai-content-understanding"), &userDefaults))
 	require.Equal(t, map[string]string{"CU_ENDPOINT": "https://resource.services.ai.azure.com"}, userDefaults)
 	run(true, "config", "set", "extensions.ai-content-understanding.CU_API_VERSION", "2027-01-01-preview")
-	require.NoError(t, json.Unmarshal(run(true, "ai", "cu", "config", "list", "-o", "json"), &userDefaults))
+	require.NoError(t, json.Unmarshal(runCU(true, "config", "list", "-o", "json"), &userDefaults))
 	require.Equal(t, map[string]string{
 		"CU_ENDPOINT": "https://resource.services.ai.azure.com", "CU_API_VERSION": "2027-01-01-preview",
 	}, userDefaults)
 	for _, flag := range []string{"--endpoint", "--api-version"} {
-		output := run(false, "ai", "cu", "analyzer", "list", flag, "")
+		output := runCU(false, "analyzer", "list", flag, "")
 		require.Contains(t, string(output), "must not be empty")
 	}
 	var unchanged map[string]string
-	require.NoError(t, json.Unmarshal(run(true, "ai", "cu", "config", "list", "-o", "json"), &unchanged))
+	require.NoError(t, json.Unmarshal(runCU(true, "config", "list", "-o", "json"), &unchanged))
 	require.Equal(t, userDefaults, unchanged)
-	run(true, "ai", "cu", "config", "unset", "CU_ENDPOINT")
-	run(false, "ai", "cu", "config", "get", "CU_ENDPOINT")
+	runCU(true, "config", "unset", "CU_ENDPOINT")
+	runCU(false, "config", "get", "CU_ENDPOINT")
 
 	schema := filepath.Join(work, "schema with spaces.json")
 	definition := `{"baseAnalyzerId":"prebuilt-document","models":{"completion":"gpt-4.1"},` +
@@ -196,19 +201,19 @@ func TestInstalledHostOffline(t *testing.T) {
 		OK     bool `json:"ok"`
 		Strict bool `json:"strict"`
 	}
-	output := run(true, "ai", "cu", "analyzer", "validate", "--schema", schema, "--strict", "--spec", "-o", "json")
+	output := runCU(true, "analyzer", "validate", "--schema", schema, "--strict", "--spec", "-o", "json")
 	require.NoError(t, json.Unmarshal(output, &result))
 	require.True(t, result.OK)
 	require.True(t, result.Strict)
 	invalidDefinition := "{\n  \"baseAnalyzerId\":\"prebuilt-document\",\n" +
 		"  \"fieldSchema\":{\"fields\":{\"private-field\":{\n    \"type\":\"currency\"\n  }}}\n}"
 	require.NoError(t, os.WriteFile(schema, []byte(invalidDefinition), 0o600))
-	diagnostic := string(run(false, "ai", "cu", "analyzer", "validate", "--schema", schema, "--spec"))
+	diagnostic := string(runCU(false, "analyzer", "validate", "--schema", schema, "--spec"))
 	require.Contains(t, diagnostic, "Line 4, column 5")
 	require.NotContains(t, diagnostic, "private-field")
 	require.NotContains(t, diagnostic, "currency")
 	require.NoError(t, os.WriteFile(schema, []byte("{invalid"), 0o600))
-	require.Contains(t, string(run(false, "ai", "cu", "analyzer", "validate", "--schema", schema)), "ERROR")
+	require.Contains(t, string(runCU(false, "analyzer", "validate", "--schema", schema)), "ERROR")
 	run(true, "extension", "uninstall", extensionID)
 	uninstalled = true
 	// azd 1.37.0 emits consoleMessage events, not [], when nothing is installed.

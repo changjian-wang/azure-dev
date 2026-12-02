@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"azure.ai.content-understanding/internal/cuclient"
+	"azure.ai.content-understanding/internal/extensionidentity"
 	"azure.ai.content-understanding/internal/exterrors"
 
 	"github.com/stretchr/testify/assert"
@@ -128,7 +129,7 @@ func TestResolveProvisionedScopeAndRuntimeSettings(t *testing.T) {
 	for range 3 {
 		err = exterrors.FromError(err)
 		require.ErrorContains(t, err,
-			"azd ai cu config set CU_ENDPOINT https://<your-resource>.services.ai.azure.com.")
+			extensionidentity.Command+" config set CU_ENDPOINT https://<your-resource>.services.ai.azure.com.")
 		require.NotContains(t, err.Error(), "[redacted path]")
 	}
 }

@@ -14,6 +14,8 @@ import (
 	"github.com/spf13/cobra"
 )
 
+//go:generate go run ./internal/manifestgen
+
 func main() {
 	root := cmd.NewRootCommand()
 	log.SetListener(cmd.SDKLogListener(root))

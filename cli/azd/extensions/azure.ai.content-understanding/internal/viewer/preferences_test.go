@@ -16,6 +16,8 @@ import (
 	"sync"
 	"testing"
 
+	"azure.ai.content-understanding/internal/extensionidentity"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -24,10 +26,16 @@ func TestFieldOrderPersistsAcrossSessionsAndIsolatesAnalyzers(t *testing.T) {
 	directory := t.TempDir()
 	t.Setenv("AZD_CONFIG_DIR", directory)
 	path := filepath.Join(directory, "config.json")
+	id := extensionidentity.ID()
+	otherID := "azure.ai.content-understanding"
+	if otherID == id {
+		otherID += "-pr"
+	}
+	const otherEntry = `{"version":"1.0.0","Viewer":{"fieldOrderByAnalyzer":{"prebuilt-invoice":{"$root":["/OtherBuild"]}}}}`
 	original := `{"marker":9007199254740993,
 		"extensions":{"ai-content-understanding":{"CU_API_VERSION":"2026-06-01-preview"}},
-		"extension":{"installed":{"azure.ai.content-understanding":{"version":"0.1.1-preview","Viewer":{"other":true}},
-		"another.extension":{"version":"1.0.0"}}}}`
+		"extension":{"installed":{"` + id + `":{"version":"0.1.1-preview","Viewer":{"other":true}},
+		"` + otherID + `":` + otherEntry + `}}}`
 	require.NoError(t, os.WriteFile(path, []byte(original), 0o600))
 	first, err := NewFieldOrderStore("prebuilt-invoice")
 	require.NoError(t, err)
@@ -67,7 +75,7 @@ func TestFieldOrderPersistsAcrossSessionsAndIsolatesAnalyzers(t *testing.T) {
 	}
 	require.NoError(t, json.Unmarshal(body, &saved))
 	assert.JSONEq(t, `{"CU_API_VERSION":"2026-06-01-preview"}`, string(saved.Extensions["ai-content-understanding"]))
-	assert.JSONEq(t, `{"version":"1.0.0"}`, string(saved.Extension.Installed["another.extension"]))
+	assert.JSONEq(t, otherEntry, string(saved.Extension.Installed[otherID]))
 	var entry struct {
 		Version string `json:"version"`
 		Viewer  struct {
@@ -75,7 +83,7 @@ func TestFieldOrderPersistsAcrossSessionsAndIsolatesAnalyzers(t *testing.T) {
 			Orders map[string]FieldOrder `json:"fieldOrderByAnalyzer"`
 		} `json:"Viewer"`
 	}
-	require.NoError(t, json.Unmarshal(saved.Extension.Installed["azure.ai.content-understanding"], &entry))
+	require.NoError(t, json.Unmarshal(saved.Extension.Installed[id], &entry))
 	assert.Equal(t, "0.1.1-preview", entry.Version)
 	assert.True(t, entry.Viewer.Other)
 	assert.Equal(t, map[string]FieldOrder{"custom-invoice": b}, entry.Viewer.Orders)
@@ -158,7 +166,7 @@ func TestLegacyFieldOrdersMigrateWithoutEndpoints(t *testing.T) {
 			require.NoError(t, err)
 			path := store.(*fieldOrderStore).path
 			original := `{"marker":9007199254740993,"extensions":{"keep":true},
-				"extension":{"installed":{"azure.ai.content-understanding":{"version":"1.0.0",
+				"extension":{"installed":{"` + extensionidentity.ID() + `":{"version":"1.0.0",
 				"Viewer":{"other":true,"fieldOrderByAnalyzer":{
 				"https://private-user:private-pass@first.example?sig=private-sig#prebuilt-invoice":{"$root":["/B","/A"]},
 				"https://second.example/contentunderstanding#prebuilt-invoice":{"$root":["/B","/A"]},
@@ -191,7 +199,7 @@ func TestLegacyFieldOrdersMigrateWithoutEndpoints(t *testing.T) {
 				} `json:"extension"`
 			}
 			require.NoError(t, json.Unmarshal(body, &saved))
-			entry := saved.Extension.Installed["azure.ai.content-understanding"]
+			entry := saved.Extension.Installed[extensionidentity.ID()]
 			assert.Equal(t, "1.0.0", entry.Version)
 			assert.True(t, entry.Viewer.Other)
 			assert.True(t, saved.Extensions["keep"])
@@ -212,7 +220,7 @@ func TestLegacyFieldOrderMigrationDoesNotWriteInvalidCanonicalOrder(t *testing.T
 	store, err := NewFieldOrderStore("prebuilt-invoice")
 	require.NoError(t, err)
 	path := store.(*fieldOrderStore).path
-	original := `{"extension":{"installed":{"azure.ai.content-understanding":{"Viewer":{"fieldOrderByAnalyzer":{
+	original := `{"extension":{"installed":{"` + extensionidentity.ID() + `":{"Viewer":{"fieldOrderByAnalyzer":{
 		"prebuilt-invoice":null,"https://private.example#prebuilt-layout":{"$root":["/Other"]}}}}}}}`
 	require.NoError(t, os.WriteFile(path, []byte(original), 0o600))
 	_, err = store.Load(t.Context())
@@ -230,7 +238,7 @@ func TestConflictingLegacyFieldOrdersDoNotWriteOrDiscloseEndpoints(t *testing.T)
 			store, err := NewFieldOrderStore("prebuilt-invoice")
 			require.NoError(t, err)
 			path := store.(*fieldOrderStore).path
-			original := `{"extension":{"installed":{"azure.ai.content-understanding":{"Viewer":{"fieldOrderByAnalyzer":{
+			original := `{"extension":{"installed":{"` + extensionidentity.ID() + `":{"Viewer":{"fieldOrderByAnalyzer":{
 				"https://private-user:private-pass@first.example?sig=private-sig#prebuilt-invoice":{"$root":["/B","/A"]},
 				"` + secondKey + `":{"$root":["/A","/B"]}}}}}}}`
 			require.NoError(t, os.WriteFile(path, []byte(original), 0o600))

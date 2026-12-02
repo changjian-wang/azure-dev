@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"azure.ai.content-understanding/internal/cuclient"
+	"azure.ai.content-understanding/internal/extensionidentity"
 	"azure.ai.content-understanding/internal/schema"
 	"azure.ai.content-understanding/internal/testutil"
 
@@ -135,7 +136,7 @@ func TestRecordedDoctorCommands(t *testing.T) {
 											require.True(t, ok)
 											assert.Contains(t, text, value)
 										}
-										assert.Contains(t, text, "azd ai cu defaults set --model MODEL=DEPLOYMENT")
+										assert.Contains(t, text, extensionidentity.Command+" defaults set --model MODEL=DEPLOYMENT")
 									}
 								}
 							}

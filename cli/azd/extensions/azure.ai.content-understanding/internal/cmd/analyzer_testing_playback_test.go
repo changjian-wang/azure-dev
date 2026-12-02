@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"azure.ai.content-understanding/internal/cuclient"
+	"azure.ai.content-understanding/internal/extensionidentity"
 	"azure.ai.content-understanding/internal/testutil"
 
 	"github.com/stretchr/testify/assert"
@@ -118,7 +119,7 @@ func TestRecordedAnalyzerFieldReport(t *testing.T) {
 									"error": "The analysis operation failed. Service code: InvalidRequest.\n" +
 										"InvalidRequest: Unsupported document format.\n[redacted value] " +
 										"Correct the reported service problem before retrying. " +
-										"Use azd ai cu analyzer show <ANALYZER_NAME> " +
+										"Use " + extensionidentity.Command + " analyzer show <ANALYZER_NAME> " +
 										"to inspect the analyzer configuration. " +
 										"If the cause is unclear, report the error codes to support.",
 									"fields": map[string]any{},

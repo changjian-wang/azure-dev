@@ -8,6 +8,8 @@ import (
 	"net/url"
 	"strings"
 	"unicode/utf8"
+
+	"azure.ai.content-understanding/internal/extensionidentity"
 )
 
 func serviceLink(endpoint, apiVersion, value, currentPath string) (string, url.Values, error) {
@@ -47,7 +49,7 @@ func operationError(operation, status string, problem *wireDiagnostic) *Error {
 		Kind: ErrorService, Code: operation + "_operation_failed",
 		Message: fmt.Sprintf("The %s operation failed.", operation),
 		Suggestion: "Correct the reported service problem before retrying. " +
-			"Use azd ai cu analyzer show <ANALYZER_NAME> to inspect the analyzer configuration. " +
+			"Use " + extensionidentity.Command + " analyzer show <ANALYZER_NAME> to inspect the analyzer configuration. " +
 			"If the cause is unclear, report the error codes to support.",
 	}
 	if strings.EqualFold(status, "canceled") || strings.EqualFold(status, "cancelled") {
@@ -134,8 +136,8 @@ func appendServiceDiagnostics(result *Error, problem *wireDiagnostic) {
 		if !modelMessage {
 			result.Message += " ModelNotSupported: The configured model is not supported by this analyzer."
 		}
-		result.Suggestion = "Inspect supportedModels with azd ai cu analyzer show <ANALYZER_NAME> " +
-			"and resource modelDeployments with azd ai cu defaults show. " +
+		result.Suggestion = "Inspect supportedModels with " + extensionidentity.Command + " analyzer show <ANALYZER_NAME> " +
+			"and resource modelDeployments with " + extensionidentity.Command + " defaults show. " +
 			"With resource-owner approval, map the analyzer model alias to a supported deployed model; " +
 			"defaults changes are resource-wide."
 	}

@@ -14,6 +14,8 @@ import (
 	"strconv"
 	"time"
 
+	"azure.ai.content-understanding/internal/extensionidentity"
+
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/policy"
 )
 
@@ -77,11 +79,11 @@ func serviceResponseError(statusCode int, code, retryAfterHeader string) *Error 
 	case http.StatusNotFound:
 		kind = ErrorNotFound
 		suggestion = "Verify the requested resource or analyzer exists and check the endpoint. " +
-			"Use azd ai cu analyzer list to inspect available analyzers."
+			"Use " + extensionidentity.Command + " analyzer list to inspect available analyzers."
 	case http.StatusConflict:
 		kind = ErrorConflict
 		suggestion = "For an analyzer creation conflict, inspect the existing definition with " +
-			"azd ai cu analyzer show <ANALYZER_NAME> and choose an unused analyzer ID. " +
+			extensionidentity.Command + " analyzer show <ANALYZER_NAME> and choose an unused analyzer ID. " +
 			"Do not retry an unchanged conflicting request."
 	case http.StatusRequestEntityTooLarge:
 		kind = ErrorLimit

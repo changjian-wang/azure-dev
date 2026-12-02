@@ -41,7 +41,8 @@ else {
     )
 }
 
-$APP_PATH = "$env:EXTENSION_ID/internal/cmd"
+# The Go module path stays the same for public and private builds.
+$APP_PATH = "azure.ai.content-understanding/internal/cmd"
 
 # Loop through platforms and build
 foreach ($PLATFORM in $PLATFORMS) {

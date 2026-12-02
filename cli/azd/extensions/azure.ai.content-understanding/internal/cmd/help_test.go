@@ -9,9 +9,11 @@ import (
 	"strings"
 	"testing"
 
+	"azure.ai.content-understanding/internal/extensionidentity"
 	"github.com/azure/azure-dev/cli/azd/pkg/azdext"
 	"github.com/azure/azure-dev/cli/azd/pkg/output"
 	"github.com/fatih/color"
+
 	"github.com/kballard/go-shellquote"
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
@@ -43,12 +45,12 @@ func TestHelpUsesFullExtensionNamespace(t *testing.T) {
 		command, _, err := root.Find(path)
 		require.NoError(t, err)
 		text := renderHelp(t, command)
-		expected := "azd ai cu"
+		expected := extensionidentity.Command
 		if len(path) != 0 {
 			expected += " " + strings.Join(path, " ")
 		}
 		require.Contains(t, text, "  "+expected)
-		require.NotContains(t, text, "\n  cu ")
+		require.NotContains(t, text, "\n  "+extensionidentity.Name+" ")
 		if command.HasAvailableSubCommands() {
 			require.Contains(t, text, "Use "+expected+" [command] --help")
 		}
@@ -92,14 +94,14 @@ func TestHelpColorAtRenderTime(t *testing.T) {
 	require.NoError(t, err)
 	plain := renderHelp(t, analyze)
 	assert.NotContains(t, plain, "\x1b")
-	assert.Contains(t, plain, "azd ai cu analyze [INPUTS...] [flags]")
+	assert.Contains(t, plain, extensionidentity.Command+" analyze [INPUTS...] [flags]")
 
 	color.NoColor = false
 	styled := renderHelp(t, analyze)
 	assert.Contains(t, styled, helpHeading("Examples"))
 	assert.Contains(t, styled, output.WithHighLightFormat("%s", "--analyzer"))
 	assert.Contains(t, styled, output.WithWarningFormat("%s", "[INPUTS...]"))
-	assert.Contains(t, styled, output.WithHighLightFormat("%s", "  azd ai cu analyze invoice.pdf"))
+	assert.Contains(t, styled, output.WithHighLightFormat("%s", "  "+extensionidentity.Command+" analyze invoice.pdf"))
 	assert.Contains(t, styled, output.WithGrayFormat("%s",
 		"    Analyze one file using the configured analyzer, or prebuilt-layout if unset."))
 	assert.Contains(t, renderHelp(t, root), output.WithHighLightFormat("%s", "analyze"))
@@ -119,7 +121,7 @@ func TestHelpUsesLiveCommandTree(t *testing.T) {
 	child.Flags().String("label", "", "A label")
 	assert.Contains(t, renderHelp(t, root), "probe")
 	text := renderHelp(t, child)
-	assert.Contains(t, text, "azd ai cu probe <name> [flags]")
+	assert.Contains(t, text, extensionidentity.Command+" probe <name> [flags]")
 	assert.Contains(t, text, "Aliases\n  probe, p")
 	assert.Contains(t, text, "--label")
 	for _, hidden := range []string{"metadata", "_models", "_postprovision-v1"} {
@@ -173,7 +175,7 @@ func TestPublicHelpExamplesAreDescribedAndParse(t *testing.T) {
 				args, err := shellquote.Split(strings.TrimSpace(lines[0]))
 				require.NoError(t, err)
 				require.Greater(t, len(args), 3)
-				require.Equal(t, []string{"azd", "ai", "cu"}, args[:3])
+				require.Equal(t, []string{"azd", "ai", extensionidentity.Name}, args[:3])
 				exampleRoot := NewRootCommand()
 				target, flags, err := exampleRoot.Find(args[3:])
 				require.NoError(t, err)

@@ -7,12 +7,14 @@ import (
 	"encoding/json"
 	"fmt"
 
+	"azure.ai.content-understanding/internal/extensionidentity"
+
 	"github.com/azure/azure-dev/cli/azd/pkg/azdext"
 	"github.com/azure/azure-dev/cli/azd/pkg/extensions"
 	"github.com/spf13/cobra"
 )
 
-const extensionID = "azure.ai.content-understanding"
+var extensionID = extensionidentity.ID()
 
 func newMetadataCommand(rootCmd *cobra.Command) *cobra.Command {
 	return &cobra.Command{

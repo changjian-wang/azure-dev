@@ -9,6 +9,7 @@ import (
 	"fmt"
 
 	"azure.ai.content-understanding/internal/cuclient"
+	"azure.ai.content-understanding/internal/extensionidentity"
 
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
 	"github.com/azure/azure-dev/cli/azd/pkg/azdext"
@@ -21,7 +22,7 @@ func HostUnavailable() error {
 		Code:       CodeHostUnavailable,
 		Category:   azdext.LocalErrorCategoryDependency,
 		Message:    "The azd extension host is unavailable.",
-		Suggestion: "Run this extension through `azd ai cu`, not by executing the extension binary directly.",
+		Suggestion: "Run this extension through `" + extensionidentity.Command + "`, not by executing the extension binary directly.",
 	}
 }
 
@@ -70,7 +71,7 @@ func FromError(err error) (result error) {
 		return &azdext.LocalError{
 			Code: CodeAuthenticationFailed, Category: azdext.LocalErrorCategoryAuth,
 			Message:    "The azd host could not authorize this operation.",
-			Suggestion: "Run `azd auth login` with the intended account, then retry through `azd ai cu`.",
+			Suggestion: "Run `azd auth login` with the intended account, then retry through `" + extensionidentity.Command + "`.",
 		}
 	}
 	if status.Code(err) == codes.Unavailable {

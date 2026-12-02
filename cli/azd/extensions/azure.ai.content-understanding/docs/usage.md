@@ -933,17 +933,48 @@ and structured result fields never contain added color escapes.
 
 ## Local development
 
+### Build a private preview bundle
+
+This branch installs as `azure.ai.content-understanding-pr` and runs as
+`azd ai cu-pr`. It can coexist with `azure.ai.content-understanding` (`azd ai cu`)
+in the same azd configuration. Installing or uninstalling either does not
+replace the other. Viewer field-order settings are separate; CU user defaults
+and environment variables still use the existing paths. Substitute `cu-pr`
+for `cu` in this guide's command examples when using the private build.
+
+From the azure-dev repository root in PowerShell, with the Go version in
+[go.mod](../go.mod):
+
+```powershell
+azd ext install microsoft.azd.extensions
+Set-Location .\cli\azd\extensions\azure.ai.content-understanding
+go generate .
+azd x build --skip-install
+azd x pack --bundle --output .\bin\azure-ai-content-understanding-pr.zip
+azd ext install .\bin\azure-ai-content-understanding-pr.zip
+azd ai cu-pr --help
+```
+
+To restore the public identity before merging, change `Name` to `cu` in
+[identity.go](../internal/extensionidentity/identity.go) and run `go generate .`
+before rebuilding. This updates the manifest ID, namespace, and usage together;
+do not edit those fields separately. No public registry changes are needed for
+the private bundle.
+
+### Register a local build
+
 To build from source, use the Go version declared in [go.mod](../go.mod) and
 install the azd extension developer kit. From the azure-dev repository root:
 
 ```bash
 azd ext install microsoft.azd.extensions
 cd cli/azd/extensions/azure.ai.content-understanding
+go generate .
 azd x build
 azd x pack
 azd x publish
-azd ext install azure.ai.content-understanding --source local
-azd ai cu --help
+azd ext install azure.ai.content-understanding-pr --source local
+azd ai cu-pr --help
 ```
 
 `azd x publish` without a GitHub repository publishes to the local extension

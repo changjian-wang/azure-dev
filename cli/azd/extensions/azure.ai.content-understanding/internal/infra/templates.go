@@ -20,6 +20,7 @@ import (
 	"github.com/joho/godotenv"
 
 	"azure.ai.content-understanding/internal/cuclient"
+	"azure.ai.content-understanding/internal/extensionidentity"
 	"azure.ai.content-understanding/internal/localio"
 )
 
@@ -390,7 +391,7 @@ func Materialize(ctx context.Context, target string, choices Choices, force bool
 				return err
 			}
 			relative := strings.TrimPrefix(path, "assets/")
-			writes[relative], replaces[relative] = body, force
+			writes[relative], replaces[relative] = []byte(extensionidentity.CommandText(string(body))), force
 			return nil
 		})
 		if err != nil {

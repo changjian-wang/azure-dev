@@ -13,6 +13,8 @@ import (
 	"strings"
 	"testing"
 
+	"azure.ai.content-understanding/internal/extensionidentity"
+
 	"github.com/azure/azure-dev/cli/azd/pkg/azdext"
 	"github.com/azure/azure-dev/cli/azd/pkg/extensions"
 	schemaReflect "github.com/invopop/jsonschema"
@@ -68,12 +70,17 @@ func TestRootHelpSnapshot(t *testing.T) {
 	actual, stderr, err := executeRoot(t, "--help")
 	require.NoError(t, err)
 	assert.Empty(t, stderr)
+	canonical := strings.NewReplacer(
+		extensionidentity.Command, "azd ai cu",
+		"version for "+extensionidentity.Name+"\n", "version for cu\n",
+		"help for "+extensionidentity.Name+"\n", "help for cu\n",
+	).Replace(actual)
 	if os.Getenv("UPDATE_SNAPSHOTS") == "true" {
-		require.NoError(t, os.WriteFile("testdata/help.txt", []byte(actual), 0o600))
+		require.NoError(t, os.WriteFile("testdata/help.txt", []byte(canonical), 0o600))
 	}
 	expected, err := os.ReadFile("testdata/help.txt")
 	require.NoError(t, err)
-	assert.Equal(t, string(expected), actual)
+	assert.Equal(t, string(expected), canonical)
 }
 
 func TestUsageErrors(t *testing.T) {
@@ -219,7 +226,8 @@ func TestManifestSchemaAndIdentity(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, schema.Validate(manifest))
 	assert.Equal(t, extensionID, manifest["id"])
-	assert.Equal(t, "ai.cu", manifest["namespace"])
+	assert.Equal(t, "ai."+NewRootCommand().Name(), manifest["namespace"])
+	assert.Equal(t, extensionidentity.Usage, manifest["usage"])
 	assert.Equal(t, "go", manifest["language"])
 	assert.ElementsMatch(t, []any{"custom-commands", "metadata"}, manifest["capabilities"])
 }

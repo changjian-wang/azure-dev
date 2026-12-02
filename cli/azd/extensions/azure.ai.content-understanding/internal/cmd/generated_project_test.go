@@ -16,6 +16,7 @@ import (
 	"strings"
 	"testing"
 
+	"azure.ai.content-understanding/internal/extensionidentity"
 	"azure.ai.content-understanding/internal/infra"
 	"azure.ai.content-understanding/internal/testutil"
 
@@ -36,6 +37,11 @@ func materializeContractProject(t *testing.T) (string, generatedProjectFixture) 
 	t.Helper()
 	var fixture generatedProjectFixture
 	loadCommandFixture(t, loadParityInventory(t).GeneratedProjects, &fixture)
+	for _, args := range [][]string{fixture.HookArguments, fixture.NativeHookArguments} {
+		require.GreaterOrEqual(t, len(args), 2)
+		require.Equal(t, "cu", args[1])
+		args[1] = extensionidentity.Name
+	}
 	project := filepath.Join(testutil.TempDir(t), "project with spaces")
 	result, err := infra.Materialize(t.Context(), project, fixture.Choices, false)
 	require.NoError(t, err)
@@ -69,7 +75,8 @@ func TestGeneratedProjectTree(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		actual[path] = sha256Text(bytes.ReplaceAll(body, []byte("\r\n"), []byte("\n")))
+		canonical := bytes.ReplaceAll(body, []byte(extensionidentity.Command), []byte("azd ai cu"))
+		actual[path] = sha256Text(bytes.ReplaceAll(canonical, []byte("\r\n"), []byte("\n")))
 		return nil
 	})
 	require.NoError(t, err)
@@ -108,7 +115,7 @@ func TestGeneratedBashHookArguments(t *testing.T) {
 	recorded, err := os.ReadFile(log) // #nosec G304 -- Private fake-host argument log.
 	require.NoError(t, err)
 	actual := strings.Split(strings.TrimSuffix(string(recorded), "\n"), "\n")
-	require.Equal(t, []string{"ai", "cu", "infra", "_postprovision-v1", "--environment", "prod"}, actual)
+	require.Equal(t, []string{"ai", extensionidentity.Name, "infra", "_postprovision-v1", "--environment", "prod"}, actual)
 	require.Equal(t, fixture.NativeHookArguments, actual)
 	require.Equal(t, fixture.HookArguments, actual[:4])
 }

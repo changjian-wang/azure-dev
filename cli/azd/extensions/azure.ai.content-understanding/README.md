@@ -33,6 +33,11 @@ azd ext install azure.ai.content-understanding
 azd ai cu --help
 ```
 
+For this branch's side-by-side `azd ai cu-pr` build, see
+[Build a private preview bundle](docs/usage.md#build-a-private-preview-bundle).
+The examples below use `azd ai cu`; substitute `azd ai cu-pr` when testing the
+private build.
+
 ## Connect to Microsoft Foundry and check setup
 
 You need a Microsoft Foundry resource endpoint and either an identity with

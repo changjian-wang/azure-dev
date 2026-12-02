@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"azure.ai.content-understanding/internal/cuclient"
+	"azure.ai.content-understanding/internal/extensionidentity"
 	"azure.ai.content-understanding/internal/infra"
 
 	"github.com/azure/azure-dev/cli/azd/pkg/azdext"
@@ -126,7 +127,7 @@ func (h *azdInfraHost) PromptGeneration(
 	}
 	if prompts.roles {
 		if err := writeGuidance(warningText(h.outputFormat, "RBAC roles\n"+
-			"Required for Entra-based auth from `azd ai cu`. The template assigns Cognitive Services User.\n"+
+			"Required for Entra-based auth from `"+extensionidentity.Command+"`. The template assigns Cognitive Services User.\n"+
 			"Needs Owner, User Access Administrator, or Role Based Access Control Administrator on the subscription.\n"+
 			"Pick 'n' if you only have Contributor. If you skip assignment, ask an administrator to grant access "+
 			"unless you already have it.\n"+

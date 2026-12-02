@@ -13,6 +13,7 @@ import (
 	"azure.ai.content-understanding/internal/analysis"
 	"azure.ai.content-understanding/internal/config"
 	"azure.ai.content-understanding/internal/defaults"
+	"azure.ai.content-understanding/internal/extensionidentity"
 	"azure.ai.content-understanding/internal/exterrors"
 
 	"github.com/azure/azure-dev/cli/azd/pkg/azdext"
@@ -171,9 +172,9 @@ func formatDoctorResult(result doctorResult) string {
 		}
 		output.WriteString("\nNext steps:\n")
 		output.WriteString(actionText("default",
-			"  Configure mappings with azd ai cu defaults set --model MODEL=DEPLOYMENT.") + "\n")
+			"  Configure mappings with "+extensionidentity.Command+" defaults set --model MODEL=DEPLOYMENT.") + "\n")
 		output.WriteString(actionText("default",
-			"  If the selected environment has cu.modelDeployments, run azd ai cu doctor --fix-defaults.") + "\n")
+			"  If the selected environment has cu.modelDeployments, run "+extensionidentity.Command+" doctor --fix-defaults.") + "\n")
 		output.WriteString("\nNon-generative analyzers may still be usable.\n")
 	}
 	return output.String()
@@ -187,7 +188,7 @@ func doctorConfigurationError(err error) error {
 		case "missing_endpoint", "invalid_endpoint":
 			result.Suggestion = "Pass --endpoint, set process CU_ENDPOINT, use azd env set CU_ENDPOINT, " +
 				"or save a projectless default with " +
-				"azd ai cu config set CU_ENDPOINT https://<resource>.services.ai.azure.com."
+				extensionidentity.Command + " config set CU_ENDPOINT https://<resource>.services.ai.azure.com."
 		case exterrors.CodeMissingTenant:
 			result.Suggestion = "Set AZURE_TENANT_ID or AZURE_SUBSCRIPTION_ID in the selected environment using " +
 				"azd env set. For projectless use, pass an endpoint without selecting an environment. " +
@@ -197,7 +198,7 @@ func doctorConfigurationError(err error) error {
 				"For projectless diagnostics, supply --endpoint and process AZURE_TENANT_ID without --environment."
 		case "unsupported_api_version":
 			result.Suggestion = "Pass --api-version 2025-11-01 or a valid YYYY-MM-DD-preview date, " +
-				"or correct CU_API_VERSION using azd env set or azd ai cu config set."
+				"or correct CU_API_VERSION using azd env set or " + extensionidentity.Command + " config set."
 		}
 		return &result
 	}

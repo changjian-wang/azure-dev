@@ -18,6 +18,7 @@ import (
 	"azure.ai.content-understanding/internal/config"
 	"azure.ai.content-understanding/internal/cuclient"
 	"azure.ai.content-understanding/internal/defaults"
+	"azure.ai.content-understanding/internal/extensionidentity"
 	"azure.ai.content-understanding/internal/exterrors"
 
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
@@ -198,8 +199,8 @@ func TestDoctorHumanReadableMissingDefaults(t *testing.T) {
 			assert.Contains(t, stdout, "  - "+missing+"\n")
 		}
 		assert.Equal(t, 3, strings.Count(stdout, "  - "))
-		assert.Contains(t, stdout, "azd ai cu defaults set --model MODEL=DEPLOYMENT")
-		assert.Contains(t, stdout, "azd ai cu doctor --fix-defaults")
+		assert.Contains(t, stdout, extensionidentity.Command+" defaults set --model MODEL=DEPLOYMENT")
+		assert.Contains(t, stdout, extensionidentity.Command+" doctor --fix-defaults")
 		assert.Contains(t, stdout, "Non-generative analyzers may still be usable.")
 		assert.Equal(t, []string{"get"}, f.client.calls)
 		assert.Equal(t, 1, f.closes)
@@ -221,9 +222,10 @@ func TestDoctorWarningColorDoesNotChangeReadinessOrJSON(t *testing.T) {
 				assert.Contains(t, stdout, "\x1b[33m")
 				assert.Contains(t, stdout, "[WARN] Generative readiness: not ready")
 				assert.Contains(t, strings.ReplaceAll(stdout, "\x1b[0m", ""), "\n\nNext steps:\n")
-				assert.Contains(t, stdout, "\x1b[94m  Configure mappings with azd ai cu defaults set")
+				assert.Contains(t, stdout, "\x1b[94m  Configure mappings with "+extensionidentity.Command+" defaults set")
 				assert.Contains(t, stdout,
-					"\x1b[94m  If the selected environment has cu.modelDeployments, run azd ai cu doctor --fix-defaults.")
+					"\x1b[94m  If the selected environment has cu.modelDeployments, run "+
+						extensionidentity.Command+" doctor --fix-defaults.")
 				assert.Contains(t, stdout, "\n\nNon-generative analyzers")
 			case "json":
 				var result doctorResult
@@ -306,7 +308,7 @@ func TestDoctorHelpExplainsOutputFormats(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, stderr)
 	assert.Contains(t, stdout, "default (human-readable)")
-	assert.Contains(t, stdout, "azd ai cu doctor --output json")
+	assert.Contains(t, stdout, extensionidentity.Command+" doctor --output json")
 	assert.NotContains(t, stdout, "default (complete JSON)")
 	assert.Zero(t, f.opens)
 }
@@ -430,7 +432,7 @@ func TestDoctorSetupErrorsDistinguishContextAndInvalidServiceSettings(t *testing
 		{exterrors.CodeEnvironmentUnavailable, "azd env list/select"},
 		{"missing_endpoint", "azd env set"},
 		{"invalid_endpoint", "azd env set"},
-		{"unsupported_api_version", "azd ai cu config set"},
+		{"unsupported_api_version", extensionidentity.Command + " config set"},
 	} {
 		t.Run(test.code, func(t *testing.T) {
 			f := newDefaultsFixture(t)
