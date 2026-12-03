@@ -50,8 +50,9 @@ func newAnalyzeCommand(
 			"Use --pretty=false for original content. Do not specify --pretty when saving results.\n" +
 			"--llm-input is removed: use --output markdown or json. --output none is no longer supported.\n" +
 			"Use --output json for complete JSON, or --dry-run to inspect the plan without service calls.\n" +
-			"Use --view for one local PDF or supported image. The browser uses the complete response, " +
-			"independently of output format. For PDFs, an adjacent <PDF>.labels.json is loaded automatically. " +
+			"Use --view for one local file supported by the selected analysis API and analyzer, including ZIP. " +
+			"The browser uses the complete response, independently of output format. " +
+			"Formats without a preview still show analysis results. For PDFs, an adjacent <PDF>.labels.json is loaded automatically. " +
 			"The local viewer runs until Ctrl+C.\n" +
 			"When an existing result is skipped, --view opens the saved JSON at the planned output path " +
 			"without reanalyzing.\n" +
@@ -79,6 +80,9 @@ func newAnalyzeCommand(
 
   azd ai cu analyze invoice.pdf --analyzer prebuilt-invoice --view
     Analyze and view a local file; compare an adjacent invoice.pdf.labels.json when present.
+
+  azd ai cu analyze my-files.zip --view
+    Analyze one ZIP and select supported members of the outer archive to preview them.
 
   azd ai cu analyze invoice.pdf --analyzer prebuilt-invoice --view \
     --output json --output-file invoice.pdf.result.json --on-existing skip
@@ -114,7 +118,7 @@ func newAnalyzeCommand(
 	flags.StringVar(&options.output.Report, "report-file", "", "Save a new cu-cli/analyze-report/v1 report; never overwrite")
 	flags.IntVarP(&options.concurrency, "concurrency", "j", 4, "Concurrent analyses (1-32)")
 	flags.BoolVar(&options.view, "view", false,
-		"Open one local PDF or supported image in the browser; keep the viewer running until Ctrl+C")
+		"View results for one local file, with preview when supported; keep the viewer running until Ctrl+C")
 	return azdext.RegisterFlagOptions(cmd, azdext.FlagOptions{
 		Name: "output", AllowedValues: []string{"default", "markdown", "json"},
 		Usage: "Result format: default or markdown (YAML front matter and Markdown), json (complete response)",

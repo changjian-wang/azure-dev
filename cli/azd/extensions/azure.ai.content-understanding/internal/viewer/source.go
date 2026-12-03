@@ -10,10 +10,11 @@ import (
 	"encoding/binary"
 	"errors"
 	"io"
-	"os"
 )
 
-func sourceContentType(ctx context.Context, file *os.File, size int64) (string, error) {
+var errPreviewUnsupported = errors.New("source format has no viewer preview")
+
+func sourceContentType(ctx context.Context, file io.ReaderAt, size int64) (string, error) {
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
@@ -24,6 +25,11 @@ func sourceContentType(ctx context.Context, file *os.File, size int64) (string, 
 	}
 	header = header[:count]
 	switch {
+	case bytes.HasPrefix(header, []byte("PK\x03\x04")),
+		bytes.HasPrefix(header, []byte("PK\x05\x06")),
+		bytes.HasPrefix(header, []byte("PK\x07\x08")):
+		// ZIP-based files can contain an uncompressed PDF header.
+		return "", errPreviewUnsupported
 	case bytes.Contains(header, []byte("%PDF-")):
 		return "application/pdf", nil
 	case bytes.HasPrefix(header, []byte{137, 80, 78, 71, 13, 10, 26, 10}):
@@ -34,11 +40,11 @@ func sourceContentType(ctx context.Context, file *os.File, size int64) (string, 
 		return "image/bmp", nil
 	}
 	if len(header) < 16 || string(header[4:8]) != "ftyp" {
-		return "", errors.New("unsupported viewer source")
+		return "", errPreviewUnsupported
 	}
 	boxSize := int64(binary.BigEndian.Uint32(header[:4]))
 	if boxSize < 16 || boxSize > size || boxSize%4 != 0 {
-		return "", errors.New("invalid HEIF file-type box")
+		return "", errPreviewUnsupported
 	}
 	supported, excluded := heifBrand(string(header[8:12]))
 	reader := bufio.NewReader(io.NewSectionReader(file, 16, boxSize-16))
@@ -54,7 +60,7 @@ func sourceContentType(ctx context.Context, file *os.File, size int64) (string, 
 		supported, excluded = supported || match, excluded || reject
 	}
 	if !supported || excluded {
-		return "", errors.New("unsupported HEIF source")
+		return "", errPreviewUnsupported
 	}
 	return "image/heif", nil
 }

@@ -181,7 +181,7 @@ func TestLoadDefaultEnvironment(t *testing.T) {
 	assert.Equal(t, "https://env.services.ai.azure.com/contentunderstanding", result.Endpoint)
 	assert.Equal(t, "default-tenant", result.TenantID)
 	assert.Equal(t, ResourceScope{SubscriptionID: "default-sub", ResourceGroup: "default-rg"}, result.Scope)
-	assert.Equal(t, []string{"current", "values:dev", "config:dev:cu", "user:" + UserConfigPath, "deployment"}, h.calls())
+	assert.Equal(t, []string{"current", "values:dev", "config:dev:cu", "user:" + UserConfigPath(), "deployment"}, h.calls())
 }
 
 func TestLoadSelectedEnvironment(t *testing.T) {
@@ -210,7 +210,7 @@ func TestLoadSelectedEnvironment(t *testing.T) {
 			assert.Equal(t, "2026-06-01-preview", result.APIVersion)
 			assert.Empty(t, result.Scope.SubscriptionID)
 			assert.Equal(t, []string{
-				"get:" + tt.selected, "values:" + tt.selected, "config:" + tt.selected + ":cu", "user:" + UserConfigPath,
+				"get:" + tt.selected, "values:" + tt.selected, "config:" + tt.selected + ":cu", "user:" + UserConfigPath(),
 			}, h.calls())
 		})
 	}
@@ -248,7 +248,7 @@ func TestLoadProjectless(t *testing.T) {
 			assert.Empty(t, result.Environment)
 			assert.NotEmpty(t, result.TenantID)
 			assert.Equal(t, "2025-11-01", result.APIVersion)
-			assert.Equal(t, []string{"user:" + UserConfigPath}, h.calls())
+			assert.Equal(t, []string{"user:" + UserConfigPath()}, h.calls())
 		})
 	}
 }
@@ -260,7 +260,7 @@ func TestLoadProjectlessDefaultAuthentication(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, result.TenantID, "leave tenant resolution to azd authentication")
 	assert.Empty(t, result.Environment)
-	assert.Equal(t, []string{"user:" + UserConfigPath}, h.calls())
+	assert.Equal(t, []string{"user:" + UserConfigPath()}, h.calls())
 }
 
 func TestLoadSubscriptionTenant(t *testing.T) {
@@ -289,7 +289,7 @@ func TestLoadSubscriptionTenant(t *testing.T) {
 			assert.Equal(t, "user-access-tenant", result.TenantID)
 			assert.NotEqual(t, h.scope.TenantId, result.TenantID, "do not use the default deployment's resource tenant")
 			assert.Equal(t, tt.subscription, result.Scope.SubscriptionID)
-			expected := []string{"user:" + UserConfigPath, "tenant:" + tt.subscription}
+			expected := []string{"user:" + UserConfigPath(), "tenant:" + tt.subscription}
 			if result.Environment != "" {
 				expected = append([]string{"get:test", "values:test", "config:test:cu"}, expected...)
 			}
@@ -319,7 +319,7 @@ func TestLoadConfiguredTenantSkipsSubscriptionLookup(t *testing.T) {
 			result, err := Load(ctx, hostClient(t, h), "dev", tt.options, tt.process)
 			require.NoError(t, err)
 			assert.Equal(t, tt.want, result.TenantID)
-			assert.Equal(t, []string{"get:dev", "values:dev", "config:dev:cu", "user:" + UserConfigPath}, h.calls())
+			assert.Equal(t, []string{"get:dev", "values:dev", "config:dev:cu", "user:" + UserConfigPath()}, h.calls())
 		})
 	}
 }
@@ -335,7 +335,7 @@ func TestLoadEmptySubscriptionTenant(t *testing.T) {
 	assert.Equal(t, exterrors.CodeMissingTenant, local.Code)
 	assert.Equal(t, Resolved{}, result)
 	assert.Equal(t, []string{
-		"get:dev", "values:dev", "config:dev:cu", "user:" + UserConfigPath, "tenant:selected-sub",
+		"get:dev", "values:dev", "config:dev:cu", "user:" + UserConfigPath(), "tenant:selected-sub",
 	}, h.calls())
 }
 
@@ -508,7 +508,7 @@ func TestUserDefaultsWithoutProjectOrCurrentEnvironment(t *testing.T) {
 		assert.Equal(t, "https://user.services.ai.azure.com/contentunderstanding", result.Endpoint)
 		assert.Equal(t, "2027-01-01-preview", result.APIVersion)
 		assert.Equal(t, "user config", result.Sources["CU_ENDPOINT"])
-		assert.Equal(t, []string{"current", "user:" + UserConfigPath}, h.calls())
+		assert.Equal(t, []string{"current", "user:" + UserConfigPath()}, h.calls())
 	}
 }
 
@@ -538,7 +538,7 @@ func TestUserDefaultsWithApplicableEnvironmentAndRuntimeEndpoint(t *testing.T) {
 		assert.Equal(t, "user config", result.Sources["CU_DEFAULT_ANALYZER"])
 		if runtimeEndpoint {
 			assert.Empty(t, result.Environment)
-			assert.Equal(t, []string{"user:" + UserConfigPath}, h.calls())
+			assert.Equal(t, []string{"user:" + UserConfigPath()}, h.calls())
 		} else {
 			assert.Equal(t, "dev", result.Environment)
 			assert.Equal(t, "https://env.services.ai.azure.com/contentunderstanding", result.Endpoint)
@@ -560,7 +560,7 @@ func TestUserConfigFailuresAreNotSilentDefaults(t *testing.T) {
 		require.Error(t, err)
 	}
 	h := validHost()
-	h.fail, h.err = "user:"+UserConfigPath, status.Error(codes.Unavailable, "private-user-config-detail")
+	h.fail, h.err = "user:"+UserConfigPath(), status.Error(codes.Unavailable, "private-user-config-detail")
 	ctx := azdext.WithAccessToken(t.Context(), "private-host-token")
 	_, err := Load(ctx, hostClient(t, h), "", Options{Endpoint: "https://flag.services.ai.azure.com"}, nil)
 	require.Error(t, err)

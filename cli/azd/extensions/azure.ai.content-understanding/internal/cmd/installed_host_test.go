@@ -173,15 +173,21 @@ func TestInstalledHostOffline(t *testing.T) {
 	require.NoError(t, json.Unmarshal(runCU(true, "version", "-o", "json"), &actual))
 	require.Equal(t, map[string]string{"name": extensionID, "version": version}, actual)
 
+	const publicConfigPath = "extensions.ai-content-understanding"
+	configPath := publicConfigPath
+	if extensionidentity.Name == "cu-pr" {
+		configPath += "-pr"
+		run(true, "config", "set", publicConfigPath+".CU_ENDPOINT", "https://public-resource.services.ai.azure.com")
+		require.JSONEq(t, `{}`, string(runCU(true, "config", "list", "-o", "json")))
+	}
 	runCU(true, "config", "set", "CU_ENDPOINT", "https://resource.services.ai.azure.com")
 	var userDefaults map[string]string
-	require.NoError(t, json.Unmarshal(run(true, "config", "get",
-		"extensions.ai-content-understanding"), &userDefaults))
+	require.NoError(t, json.Unmarshal(run(true, "config", "get", configPath), &userDefaults))
 	require.Equal(t, map[string]string{"CU_ENDPOINT": "https://resource.services.ai.azure.com"}, userDefaults)
-	run(true, "config", "set", "extensions.ai-content-understanding.CU_API_VERSION", "2027-01-01-preview")
+	runCU(true, "config", "set", "CU_API_VERSION", "2027-01-01")
 	require.NoError(t, json.Unmarshal(runCU(true, "config", "list", "-o", "json"), &userDefaults))
 	require.Equal(t, map[string]string{
-		"CU_ENDPOINT": "https://resource.services.ai.azure.com", "CU_API_VERSION": "2027-01-01-preview",
+		"CU_ENDPOINT": "https://resource.services.ai.azure.com", "CU_API_VERSION": "2027-01-01",
 	}, userDefaults)
 	for _, flag := range []string{"--endpoint", "--api-version"} {
 		output := runCU(false, "analyzer", "list", flag, "")
@@ -192,6 +198,10 @@ func TestInstalledHostOffline(t *testing.T) {
 	require.Equal(t, userDefaults, unchanged)
 	runCU(true, "config", "unset", "CU_ENDPOINT")
 	runCU(false, "config", "get", "CU_ENDPOINT")
+	if configPath != publicConfigPath {
+		require.JSONEq(t, `{"CU_ENDPOINT":"https://public-resource.services.ai.azure.com"}`,
+			string(run(true, "config", "get", publicConfigPath)))
+	}
 
 	schema := filepath.Join(work, "schema with spaces.json")
 	definition := `{"baseAnalyzerId":"prebuilt-document","models":{"completion":"gpt-4.1"},` +

@@ -42,7 +42,7 @@ func (s *userConfigServer) Get(
 	if s.err != nil {
 		return nil, s.err
 	}
-	if request.Path != config.UserConfigPath {
+	if request.Path != config.UserConfigPath() {
 		return nil, status.Error(codes.InvalidArgument, "unexpected configuration namespace")
 	}
 	if s.settings == nil {
@@ -61,7 +61,7 @@ func (s *userConfigServer) Set(
 	if s.err != nil {
 		return nil, s.err
 	}
-	name, ok := strings.CutPrefix(request.Path, config.UserConfigPath+".")
+	name, ok := strings.CutPrefix(request.Path, config.UserConfigPath()+".")
 	if !ok {
 		return nil, status.Error(codes.InvalidArgument, "unexpected configuration namespace")
 	}
@@ -81,7 +81,7 @@ func (s *userConfigServer) Unset(
 	if s.err != nil {
 		return nil, s.err
 	}
-	name, ok := strings.CutPrefix(request.Path, config.UserConfigPath+".")
+	name, ok := strings.CutPrefix(request.Path, config.UserConfigPath()+".")
 	if !ok {
 		return nil, status.Error(codes.InvalidArgument, "unexpected configuration namespace")
 	}
@@ -127,6 +127,7 @@ func TestCUConfigUsesAzdUserStoreWithoutProjectOrAuthentication(t *testing.T) {
 		{[]string{"config", "get", "CU_ENDPOINT"}, `{"CU_ENDPOINT":"https://resource.services.ai.azure.com"}`},
 		{[]string{"config", "set", "CU_DEFAULT_ANALYZER", "prebuilt-invoice"}, `{"CU_DEFAULT_ANALYZER":"prebuilt-invoice"}`},
 		{[]string{"config", "set", "CU_API_VERSION", "2027-01-01-preview"}, `{"CU_API_VERSION":"2027-01-01-preview"}`},
+		{[]string{"config", "set", "CU_API_VERSION", "2027-01-01"}, `{"CU_API_VERSION":"2027-01-01"}`},
 	} {
 		stdout, stderr, err := executeRoot(t, test.args...)
 		require.NoError(t, err)
@@ -139,7 +140,7 @@ func TestCUConfigUsesAzdUserStoreWithoutProjectOrAuthentication(t *testing.T) {
 	defer client.Close()
 	ctx := azdext.WithAccessToken(t.Context())
 	_, err = client.UserConfig().Set(ctx, &azdext.SetUserConfigRequest{
-		Path: config.UserConfigPath + ".CU_ENDPOINT", Value: []byte(`"https://direct.services.ai.azure.com"`),
+		Path: config.UserConfigPath() + ".CU_ENDPOINT", Value: []byte(`"https://direct.services.ai.azure.com"`),
 	})
 	require.NoError(t, err)
 	t.Setenv("CU_ENDPOINT", "https://process.services.ai.azure.com")

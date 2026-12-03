@@ -56,6 +56,45 @@ func viewerRequest(
 	return response, body
 }
 
+func TestViewerServesResultsWithoutSourcePreview(t *testing.T) {
+	for _, sample := range []struct{ name, header string }{
+		{"files.zip", "PK\x03\x04%PDF-1.7\n"},
+		{"notes.txt", "Example text"},
+	} {
+		t.Run(sample.name, func(t *testing.T) {
+			var output bytes.Buffer
+			input := localInput(t, sample.name, []byte(sample.header))
+			session, err := prepare(t.Context(), input, &output, testAssets())
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, session.Close()) })
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			session.open = func(_ context.Context, address string, _ io.Writer) error {
+				transport := &http.Transport{}
+				defer transport.CloseIdleConnections()
+				client := &http.Client{Transport: transport, Timeout: 5 * time.Second}
+				response, body := viewerRequest(t, client, http.MethodGet, address+"session.json", nil)
+				require.Equal(t, http.StatusOK, response.StatusCode)
+				if sample.name == "files.zip" {
+					assert.Contains(t, string(body), `"source":null`)
+					assert.Contains(t, string(body), "ZIP member index is invalid")
+					assert.NotContains(t, string(body), `"contentSources"`)
+				} else {
+					assert.JSONEq(t, `{"source":null,"name":"`+sample.name+`","result":`+viewerResponse+`}`, string(body))
+				}
+				response, _ = viewerRequest(t, client, http.MethodGet, address+"source/"+sample.name, nil)
+				assert.Equal(t, http.StatusNotFound, response.StatusCode)
+				cancel()
+				return nil
+			}
+			require.ErrorIs(t, session.Show(ctx, json.RawMessage(viewerResponse), nil), context.Canceled)
+			assert.Contains(t, output.String(), "Warning:")
+			assert.Contains(t, output.String(), "Analysis results are still available.")
+			assert.Contains(t, output.String(), "CU Viewer:")
+		})
+	}
+}
+
 func TestViewerSessionServesOnlyItsResourcesAndStops(t *testing.T) {
 	var output bytes.Buffer
 	session := testSession(t, &output)

@@ -6,15 +6,19 @@ package config
 import (
 	"context"
 	"encoding/json"
+	"strings"
 
 	"azure.ai.content-understanding/internal/cuclient"
+	"azure.ai.content-understanding/internal/extensionidentity"
 	"azure.ai.content-understanding/internal/exterrors"
 
 	"github.com/azure/azure-dev/cli/azd/pkg/azdext"
 )
 
-// UserConfigPath is the CU namespace in the host's azd user configuration.
-const UserConfigPath = "extensions.ai-content-understanding"
+// UserConfigPath keeps private defaults separate while retaining the public CU namespace.
+func UserConfigPath() string {
+	return "extensions." + strings.ReplaceAll(strings.TrimPrefix(extensionidentity.ID(), "azure."), ".", "-")
+}
 
 // SettingNames lists the canonical CU settings supported by user defaults.
 var SettingNames = []string{"CU_ENDPOINT", "CU_DEFAULT_ANALYZER", "CU_API_VERSION"}
@@ -52,7 +56,8 @@ func ValidateSetting(name, value string) error {
 
 // ReadUserDefaults reads the CU namespace without requiring project or authentication context.
 func ReadUserDefaults(ctx context.Context, client *azdext.AzdClient) (map[string]json.RawMessage, error) {
-	response, err := client.UserConfig().Get(ctx, &azdext.GetUserConfigRequest{Path: UserConfigPath})
+	path := UserConfigPath()
+	response, err := client.UserConfig().Get(ctx, &azdext.GetUserConfigRequest{Path: path})
 	if err != nil {
 		return nil, exterrors.FromError(err)
 	}
@@ -65,7 +70,7 @@ func ReadUserDefaults(ctx context.Context, client *azdext.AzdClient) (map[string
 	var settings map[string]json.RawMessage
 	if err := json.Unmarshal(response.GetValue(), &settings); err != nil || settings == nil {
 		return nil, invalid("invalid_user_config",
-			"azd user configuration extensions.ai-content-understanding must be a JSON object.")
+			"azd user configuration "+path+" must be a JSON object.")
 	}
 	for name := range settings {
 		if isAPIKeySetting(name) {

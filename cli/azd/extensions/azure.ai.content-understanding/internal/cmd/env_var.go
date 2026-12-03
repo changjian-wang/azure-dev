@@ -35,7 +35,7 @@ var environmentVariables = []environmentVariableSpec{
 	},
 	{
 		Name: "CU_API_VERSION", Description: "CU service API version; offline schema reads only --api-version and process.",
-		Values: "2025-11-01 or YYYY-MM-DD-preview", Default: cuclient.DefaultAPIVersion,
+		Values: cuclient.APIVersionChoices, Default: cuclient.DefaultAPIVersion,
 		Scope: "service commands and offline schema", Precedence: "--api-version > process > azd environment > user config",
 	},
 	{

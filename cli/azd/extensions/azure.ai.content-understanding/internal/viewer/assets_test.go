@@ -93,10 +93,10 @@ func TestPrepareRejectsMissingOrEmptyStaticResources(t *testing.T) {
 	}
 }
 
-func TestPrepareValidatesSourceBeforeStaticResources(t *testing.T) {
-	input := localInput(t, "invalid.pdf", []byte("not a document"))
+func TestPrepareStillValidatesStaticResourcesWithoutSourcePreview(t *testing.T) {
+	input := localInput(t, "notes.txt", []byte("Analyzable text without a preview."))
 	_, err := prepare(t.Context(), input, io.Discard, fstest.MapFS{})
 	detail, ok := errors.AsType[*azdext.LocalError](err)
 	require.True(t, ok)
-	assert.Equal(t, exterrors.CodeViewerSourceInvalid, detail.Code)
+	assert.Equal(t, exterrors.CodeViewerAssetsInvalid, detail.Code)
 }

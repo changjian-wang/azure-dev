@@ -9,12 +9,13 @@ command. Old user caches are neither used nor automatically removed.
 ## Responsibilities
 
 - `assets.go` checks that the embedded entry page and licenses are available.
-- `source.go` validates the local source using its contents, not its extension.
+- `source.go` detects preview support from the local source contents, not the extension.
 - `viewer.go` owns preparation, the local HTTP session, response delivery and shutdown.
 - `browser.go` opens the system browser using a fixed platform launcher.
 
-`Prepare` checks the local source, bundled resources and loopback port before
-authentication or analysis. `Show` receives the complete original response,
+`Prepare` checks the readable local source, bundled resources and loopback port
+before authentication or analysis. Unsupported preview formats do not block
+analysis. `Show` receives the complete original response,
 checks that the source has not changed, verifies server readiness, opens the
 browser and waits for cancellation. `Close` releases the listener, connections
 and source handle. Existing CLI output formats and the analysis flow are unchanged.
@@ -22,13 +23,20 @@ and source handle. Existing CLI output formats and the analysis flow are unchang
 ## Serving contract
 
 Each session binds `127.0.0.1` on a dynamic port and uses an unpredictable path.
-Only embedded files, the selected source and `session.json` are served; no
+Only embedded files, the previewable source (if any), and `session.json` are served; no
 directory listings, working-directory files, Go source, credentials or profiles
 are exposed. Source byte ranges and HEAD requests remain supported.
 
-The page-relative session JSON contains `source` (a same-session source URL),
-`name` and, for analysis viewing, `result` (the original CU JSON, including unknown
-fields and exact numbers). When the source is a PDF, `Prepare` safely checks for
+The page-relative session JSON contains `source` (a same-session source URL or
+`null` when the viewer cannot preview the file), `name` and, for analysis
+viewing, `result` (the original CU JSON, including unknown fields and exact
+numbers). If `source` is `null`, `result` is required and the original source
+is not served. For ZIP files, `contentSources` may map exact returned paths to
+session-relative `archive-source/` routes. The host reads only eligible members
+of the outer ZIP on demand, with bounds on archive size, index reads, file count,
+and expanded member size. It validates the member bytes before serving them,
+does not recurse into nested ZIPs and does not create extracted files. When the
+standalone source is a PDF, `Prepare` safely checks for
 the adjacent `<PDF>.labels.json` and includes valid labels in the same analysis
 session. Missing labels are ignored; unreadable or invalid labels populate
 `warnings` and do not block viewing. The browser runs React; the Go process

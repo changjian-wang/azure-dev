@@ -42,7 +42,7 @@ func testClient(t *testing.T, apiVersion string, handler http.HandlerFunc) (*res
 
 func TestAPIVersionValidation(t *testing.T) {
 	for _, value := range []string{
-		"", restclient.APIVersionGA, restclient.APIVersionPreview, "2027-01-01-preview", "2024-02-29-preview",
+		"", restclient.APIVersionGA, restclient.APIVersionPreview, "2027-01-01", "2027-01-01-preview", "2024-02-29-preview",
 	} {
 		t.Run("valid/"+value, func(t *testing.T) {
 			want := value
@@ -61,7 +61,7 @@ func TestAPIVersionValidation(t *testing.T) {
 		})
 	}
 	for _, value := range []string{
-		"2027-01-01", "2026-02-29-preview", "2027-13-01-preview", "2027-01-32-preview",
+		"2027-01-02", "2026-02-29-preview", "2027-13-01-preview", "2027-01-32-preview",
 		"2027-1-01-preview", "2027-01-1-preview", "2027-01-01-preview-extra",
 		"2027-01-01-PREVIEW", " 2027-01-01-preview", "2027-01-01-preview\n", "private-token",
 	} {

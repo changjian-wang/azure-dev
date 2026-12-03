@@ -30,18 +30,22 @@ const (
 	APIVersionGA = "2025-11-01"
 	// APIVersionPreview supports inline analysis.
 	APIVersionPreview = "2026-06-01-preview"
+	// APIVersion2027 supports the 2027 document analysis response.
+	APIVersion2027 = "2027-01-01"
+	// APIVersionChoices describes accepted explicit versions.
+	APIVersionChoices = APIVersionGA + ", " + APIVersion2027 + ", or a valid YYYY-MM-DD-preview date"
 )
 
 const maxErrorBodyBytes = 64 * 1024
 
 var serviceErrorCodePattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$`)
 
-// NormalizeAPIVersion accepts the GA version or a date-formatted preview version.
+// NormalizeAPIVersion accepts supported exact versions or a date-formatted preview version.
 func NormalizeAPIVersion(value string) (string, error) {
 	if value == "" {
 		return APIVersionGA, nil
 	}
-	if value == APIVersionGA {
+	if value == APIVersionGA || value == APIVersion2027 {
 		return value, nil
 	}
 	if date, ok := strings.CutSuffix(value, "-preview"); ok && len(date) == len(time.DateOnly) {
@@ -49,7 +53,7 @@ func NormalizeAPIVersion(value string) (string, error) {
 			return value, nil
 		}
 	}
-	return "", errors.New("API version must be 2025-11-01 or a valid YYYY-MM-DD-preview date")
+	return "", errors.New("API version must be " + APIVersionChoices)
 }
 
 // ClientOptions configures a Client.

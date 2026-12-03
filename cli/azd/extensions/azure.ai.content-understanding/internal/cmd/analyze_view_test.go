@@ -168,7 +168,6 @@ func TestAnalyzeViewUnsupportedInputsFailBeforeAuthenticationOrWrites(t *testing
 		{"pattern", []string{pdf, "--pattern", "*.pdf"}},
 		{"empty pattern", []string{pdf, "--pattern="}},
 		{"recursive", []string{pdf, "--recursive"}},
-		{"unsupported source", []string{unsupported}},
 		{"missing source", []string{pdf + ".missing"}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -188,8 +187,28 @@ func TestAnalyzeViewUnsupportedInputsFailBeforeAuthenticationOrWrites(t *testing
 	}
 }
 
+func TestAnalyzeViewPreservesServiceRejectionWithoutPreview(t *testing.T) {
+	f := newAnalyzeFixture(t)
+	t.Setenv("AZD_CONFIG_DIR", testutil.TempDir(t))
+	f.client.call = func(context.Context, cuclient.AnalyzeRequest) (cuclient.AnalyzeResponse, error) {
+		return cuclient.AnalyzeResponse{}, &cuclient.Error{
+			Kind: cuclient.ErrorService, Code: "UnsupportedContent", Message: "Unsupported input content.",
+		}
+	}
+	dir := testutil.TempDir(t)
+	path := filepath.Join(dir, "files.zip")
+	require.NoError(t, os.WriteFile(path, []byte("PK\x03\x04"), 0o600))
+	output := filepath.Join(dir, "result.json")
+	stdout, stderr, err := f.execute(t.Context(), path, "--view", "--output", "json", "--output-file", output)
+	require.ErrorContains(t, err, "Unsupported input content.")
+	assert.EqualValues(t, 1, f.client.calls.Load())
+	assert.Empty(t, stdout)
+	assert.Empty(t, stderr)
+	require.NoFileExists(t, output)
+}
+
 func TestAnalyzeViewOpensSkippedOutputWithoutService(t *testing.T) {
-	const saved = `{"status":"Succeeded","result":{"analyzerId":"prebuilt-invoice","apiVersion":"2026-06-01-preview",` +
+	const saved = `{"status":"Succeeded","result":{"analyzerId":"prebuilt-invoice","apiVersion":"2027-01-01",` +
 		`"contents":[{"kind":"document","customValue":9007199254740993}]}}` + "\n"
 	for _, outputFlag := range []string{"--output-file", "--output-dir"} {
 		t.Run(outputFlag, func(t *testing.T) {

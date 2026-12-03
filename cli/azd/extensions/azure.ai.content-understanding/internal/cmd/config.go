@@ -14,9 +14,10 @@ import (
 )
 
 func newConfigCommand(extCtx *azdext.ExtensionContext) *cobra.Command {
+	path := config.UserConfigPath()
 	group := &cobra.Command{
 		Use: "config", Short: "Manage CU user defaults without an azd project",
-		Long: "Manage CU defaults in azd user configuration under extensions.ai-content-understanding.\n" +
+		Long: "Manage CU defaults in azd user configuration under " + path + ".\n" +
 			"Uses the same store as azd config, without requiring an azd project or sign-in.\n" +
 			"Supported names: CU_ENDPOINT, CU_DEFAULT_ANALYZER, CU_API_VERSION (case-sensitive).\n" +
 			"These commands show stored user defaults, not effective settings; use doctor for effective values and sources.",
@@ -67,7 +68,7 @@ func newConfigCommand(extCtx *azdext.ExtensionContext) *cobra.Command {
 					return err
 				}
 				_, err = client.UserConfig().Set(ctx, &azdext.SetUserConfigRequest{
-					Path: config.UserConfigPath + "." + args[0], Value: value,
+					Path: path + "." + args[0], Value: value,
 				})
 				if err != nil {
 					return err
@@ -75,7 +76,7 @@ func newConfigCommand(extCtx *azdext.ExtensionContext) *cobra.Command {
 				return writeServiceResult(cmd, extCtx.OutputFormat, map[string]string{args[0]: args[1]})
 			case "unset":
 				_, err := client.UserConfig().Unset(ctx, &azdext.UnsetUserConfigRequest{
-					Path: config.UserConfigPath + "." + args[0],
+					Path: path + "." + args[0],
 				})
 				return err
 			default:

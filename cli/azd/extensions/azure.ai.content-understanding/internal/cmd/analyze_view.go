@@ -39,7 +39,7 @@ func discoverViewerInput(ctx context.Context, options analysis.InputOptions) ([]
 		return nil, commandError(exterrors.CodeConflictingArguments,
 			"--view requires one local file and cannot be combined with --source, --url, "+
 				"--pattern, --recursive, or multiple inputs.",
-			"Select one local PDF or supported image, or omit --view.")
+			"Select one local file supported by the analyzer, or omit --view.")
 	}
 	selected := options.Positional
 	if len(options.Files) != 0 {

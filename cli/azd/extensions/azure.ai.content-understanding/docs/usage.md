@@ -46,7 +46,7 @@ azd ai cu config get CU_ENDPOINT
 azd ai cu config list
 ```
 
-These commands use azd user configuration, not another store. For example,
+These commands use azd user configuration, not another store. For `azd ai cu`,
 `azd config set extensions.ai-content-understanding.CU_ENDPOINT <endpoint>`
 writes the same setting as the CU shortcut. Both work from any directory without
 `azd init`; managing defaults does not require sign-in.
@@ -386,15 +386,28 @@ detection.
 
 ### View a local analysis in the browser
 
-Use `--view` to display one local source and the complete response from the same
-analysis in the bundled CU Viewer:
+Use `--view` to display the complete response for one local input in the bundled
+CU Viewer. A source preview is shown when supported:
 
 ```powershell name="Analyze and view an invoice"
 azd ai cu analyze sample_invoice.pdf --analyzer prebuilt-invoice --view
 ```
 
-- Sources must be one local PDF, PNG, JPEG, BMP, HEIF, or HEIC file, selected
-  positionally or with `--file`. AVIF and HEIF image sequences are not supported.
+- Select one local file positionally or with `--file`. The selected analyzer
+  and API version determine whether it can be analyzed; see the service's
+  [supported formats and limits](https://learn.microsoft.com/azure/ai-services/content-understanding/service-limits).
+  `--view` does not apply a separate analysis format allowlist.
+- The Viewer previews PDF, PNG, JPEG, BMP, and supported HEIF/HEIC still
+  images. Other analyzable files still open the results. For a ZIP input,
+  such as `azd ai cu analyze my-files.zip --view`, select a member in `contents`
+  to preview it if its full returned path matches a supported file in the
+  outer archive. Files in ordinary ZIP directories can be previewed; nested
+  ZIP archives are not opened. A missing, unsupported or oversized member
+  still displays its result. Failed analysis still returns an error.
+- ZIP preview does not write extracted files to disk. It accepts archives up
+  to 64 MiB with at most 4,096 entries and at most 4 MiB read for indexing.
+  Each previewable member is limited to 64 MiB uncompressed. The limits apply
+  to preview, not to analysis.
 - `--view` does not require `--output json`. It always receives the complete
   response, including unknown fields and exact JSON numbers, while console and
   saved-file output continue to follow their existing options.
@@ -409,10 +422,12 @@ azd ai cu analyze sample_invoice.pdf --analyzer prebuilt-invoice --view
   An unreadable or invalid result, including Markdown, causes a Viewer error
   rather than another analysis. With no planned output path, `--view` does not
   look for a JSON file beside the source.
-- The source type, bundled resources, and loopback port are checked before
+- The source, bundled resources, and loopback port are checked before
   analysis. After success, the default browser opens an isolated session on
-  `127.0.0.1` using a system-assigned port. Only embedded static resources and the
-  selected source are served; the working directory is not exposed.
+  `127.0.0.1` using a system-assigned port. It serves the embedded resources,
+  the analysis response, a standalone previewable source, or the supported
+  ZIP member routes advertised for that result. The original ZIP and working
+  directory are not exposed.
 - The command stays in the foreground until `Ctrl+C`. Closing a tab does not
   stop the service. Cancellation releases the listener, connections, and source
   handle. Viewer startup failures return an error without reanalyzing or removing
@@ -567,7 +582,7 @@ resources; endpoints, file paths and API versions are not stored in preference
 keys. Nested sibling orders use escaped, content-relative JSON Pointer
 paths. Stale paths are ignored for display and new fields remain visible.
 Reset Field Order removes only the current analyzer's override, not other preferences
-or existing CU defaults under `extensions.ai-content-understanding`.
+or CU user defaults.
 
 Legacy `endpoint#analyzerId` keys migrate on the first preference read or save.
 Existing order and other settings are retained; identical overrides merge.
@@ -728,10 +743,10 @@ mappings. It does not deploy models or provision resources.
 ## Configuration and API versions
 
 The default API version is `2025-11-01`. `--api-version` also accepts
-`2026-06-01-preview` and any valid calendar date in `YYYY-MM-DD-preview` format.
-The service determines whether the requested preview version is available and
-supports the operation. Other GA versions, malformed dates, and extra suffixes
-are rejected.
+`2027-01-01` and any valid calendar date in `YYYY-MM-DD-preview` format,
+including `2026-06-01-preview`. The service determines version and operation
+availability. Other unlisted versions, malformed dates, and extra suffixes are
+rejected.
 
 Inline analysis requires a preview version and does not fall back to
 asynchronous analysis:
@@ -744,9 +759,9 @@ azd ai cu analyze \
   --api-version 2026-06-01-preview
 ```
 
-Offline authoring checks accept the same preview versions, but `analyzer validate
+Offline authoring checks accept the same versions, but `analyzer validate
 --spec` requires a bundled contract. Contracts are available only for
-`2025-11-01` and `2026-06-01-preview`. For other preview versions, omit `--spec`;
+`2025-11-01` and `2026-06-01-preview`. For other versions, omit `--spec`;
 the CLI reports a clear error rather than silently substituting a contract.
 
 Successful inline responses can omit detected MIME metadata. Full JSON output
@@ -765,7 +780,8 @@ Service commands use one shared resolver, in this order:
 1. Explicit command flags.
 2. Process environment variables.
 3. Applicable azd project-environment values.
-4. CU user defaults under `extensions.ai-content-understanding` in azd user configuration.
+4. CU user defaults in azd user configuration: `extensions.ai-content-understanding`
+   for `cu` or `extensions.ai-content-understanding-pr` for `cu-pr`.
 5. Built-in defaults, or an actionable missing-setting error.
 
 | Setting | Highest to lowest priority |
@@ -938,9 +954,11 @@ and structured result fields never contain added color escapes.
 This branch installs as `azure.ai.content-understanding-pr` and runs as
 `azd ai cu-pr`. It can coexist with `azure.ai.content-understanding` (`azd ai cu`)
 in the same azd configuration. Installing or uninstalling either does not
-replace the other. Viewer field-order settings are separate; CU user defaults
-and environment variables still use the existing paths. Substitute `cu-pr`
-for `cu` in this guide's command examples when using the private build.
+replace the other. Viewer field order and CU user defaults are separate by
+build. Save the private defaults with `azd ai cu-pr config set`; they are not
+copied or inherited from `cu`. Process and project environment variables
+still override user defaults in either build. Substitute `cu-pr` for `cu`
+in this guide's command examples when using the private build.
 
 From the azure-dev repository root in PowerShell, with the Go version in
 [go.mod](../go.mod):
@@ -954,6 +972,20 @@ azd x pack --bundle --output .\bin\azure-ai-content-understanding-pr.zip
 azd ext install .\bin\azure-ai-content-understanding-pr.zip
 azd ai cu-pr --help
 ```
+
+For CU Viewer development, save an endpoint that supports `2027-01-01` without
+changing the public CLI's defaults. Clear any conflicting process or project
+environment overrides before verifying the effective configuration.
+
+```powershell
+azd ai cu-pr config set CU_ENDPOINT "https://<dev-resource>.services.ai.azure.com/"
+azd ai cu-pr config set CU_API_VERSION 2027-01-01
+azd ai cu-pr config list
+azd ai cu-pr analyze .\sample.pdf --view --output json --output-file .\sample.pdf.result.json
+```
+
+In the Viewer, check that **Info** reports `apiVersion` as `2027-01-01`. Use a
+non-sensitive test PDF for this live analysis.
 
 To restore the public identity before merging, change `Name` to `cu` in
 [identity.go](../internal/extensionidentity/identity.go) and run `go generate .`

@@ -54,6 +54,7 @@ func TestViewerSourceFormatsMatchTheFrontend(t *testing.T) {
 		{"heif", "image/heif", heifHeader("xxxx", "mif1")},
 		{"empty", "", nil},
 		{"text", "", []byte("not an image")},
+		{"ZIP with a stored PDF", "", []byte("PK\x03\x04%PDF-1.7\n")},
 		{"gif", "", []byte("GIF89a")},
 		{"avif", "", heifHeader("avif", "mif1")},
 		{"avif compatible", "", heifHeader("heic", "avif")},
@@ -68,7 +69,7 @@ func TestViewerSourceFormatsMatchTheFrontend(t *testing.T) {
 			defer func() { require.NoError(t, file.Close()) }()
 			contentType, err := sourceContentType(t.Context(), file, int64(len(test.body)))
 			if test.contentType == "" {
-				require.Error(t, err)
+				require.ErrorIs(t, err, errPreviewUnsupported)
 			} else {
 				require.NoError(t, err)
 				assert.Equal(t, test.contentType, contentType)
@@ -85,7 +86,7 @@ func TestViewerSourceHEIFSizeAndCancellation(t *testing.T) {
 		file, err := input.Open()
 		require.NoError(t, err)
 		_, err = sourceContentType(t.Context(), file, int64(len(header)))
-		require.Error(t, err)
+		require.ErrorIs(t, err, errPreviewUnsupported)
 		require.NoError(t, file.Close())
 	}
 	input := localInput(t, "source.heic", heifHeader("heic", "mif1"))

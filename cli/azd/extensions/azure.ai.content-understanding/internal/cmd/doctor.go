@@ -12,6 +12,7 @@ import (
 
 	"azure.ai.content-understanding/internal/analysis"
 	"azure.ai.content-understanding/internal/config"
+	"azure.ai.content-understanding/internal/cuclient"
 	"azure.ai.content-understanding/internal/defaults"
 	"azure.ai.content-understanding/internal/extensionidentity"
 	"azure.ai.content-understanding/internal/exterrors"
@@ -197,8 +198,8 @@ func doctorConfigurationError(err error) error {
 			result.Suggestion = "Use azd env list/select to choose an existing project environment. " +
 				"For projectless diagnostics, supply --endpoint and process AZURE_TENANT_ID without --environment."
 		case "unsupported_api_version":
-			result.Suggestion = "Pass --api-version 2025-11-01 or a valid YYYY-MM-DD-preview date, " +
-				"or correct CU_API_VERSION using azd env set or " + extensionidentity.Command + " config set."
+			result.Suggestion = "Set --api-version or CU_API_VERSION to " + cuclient.APIVersionChoices +
+				". To save it, use azd env set or " + extensionidentity.Command + " config set."
 		}
 		return &result
 	}

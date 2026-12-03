@@ -97,9 +97,11 @@ azd ai cu config set CU_ENDPOINT "https://<resource-name>.services.ai.azure.com/
 azd ai cu config list
 ```
 
-The CU shortcut uses the same user configuration as `azd config`; it does not
-create a separate store. For example, setting `CU_ENDPOINT` above is equivalent
-to `azd config set extensions.ai-content-understanding.CU_ENDPOINT <endpoint>`.
+The CU shortcut uses the same user configuration as `azd config`. For `azd ai cu`,
+setting `CU_ENDPOINT` above is equivalent to
+`azd config set extensions.ai-content-understanding.CU_ENDPOINT <endpoint>`.
+The private `azd ai cu-pr` build uses `extensions.ai-content-understanding-pr`
+for its own user defaults.
 
 Process variables still override saved settings. Clear the session endpoint to
 use the saved default:
@@ -162,9 +164,9 @@ for details.
 ## Supported Content Understanding API versions
 
 The default API version is `2025-11-01`. Use `--api-version` to select
-`2026-06-01-preview` or any valid `YYYY-MM-DD-preview` version for internal
-testing or future previews. Acceptance by the CLI does not guarantee that the
-service supports that version. The extension's Preview release status does not
+`2027-01-01` or a valid `YYYY-MM-DD-preview` version, including `2026-06-01-preview`.
+Acceptance by the CLI does not guarantee that the service supports that version
+or a particular operation. The extension's Preview release status does not
 change the default service API version.
 
 See [API versions and configuration](https://github.com/Azure/azure-dev/blob/main/cli/azd/extensions/azure.ai.content-understanding/docs/usage.md#configuration-and-api-versions)
@@ -227,9 +229,12 @@ azd ai cu analyze invoice.pdf --analyzer prebuilt-invoice
 azd ai cu analyze invoice.pdf -a prebuilt-invoice --output json --output-file invoice.result.json
 ```
 
-To display one local PDF or supported image beside its complete analysis result,
-add `--view`. For PDFs, an adjacent `<PDF>.labels.json` is loaded automatically
-and compared with that analysis:
+To view the complete analysis result for one local file, add `--view`. PDFs
+and supported images open with source preview. For ZIP inputs, select a matching
+PDF or supported image from the outer archive in `contents`. Other entries
+and formats still show the analysis results without source preview. For local
+PDF inputs, an adjacent `<PDF>.labels.json` is loaded automatically and compared
+with that analysis:
 
 ```powershell name="Analyze and view a local invoice"
 azd ai cu analyze invoice.pdf --analyzer prebuilt-invoice --view

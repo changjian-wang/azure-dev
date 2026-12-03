@@ -41,6 +41,7 @@ type Session struct {
 	sourceInfo  fs.FileInfo
 	sourceType  string
 	sourcePath  string
+	zip         *zipPreviews
 	labels      json.RawMessage
 	warnings    []string
 	sessionJSON []byte
@@ -87,18 +88,15 @@ func prepareSource(
 	info, err := file.Stat()
 	if err != nil {
 		return nil, localError(exterrors.CodeViewerSourceInvalid,
-			"The CU Viewer source could not be inspected.", "Use a readable local PDF or supported image.")
+			"The CU Viewer source could not be inspected.", "Use a readable local file.")
 	}
 	contentType, err := sourceContentType(ctx, file, info.Size())
-	if err != nil {
+	if err != nil && !errors.Is(err, errPreviewUnsupported) {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
-		return nil, &azdext.LocalError{
-			Code: exterrors.CodeViewerSourceInvalid, Category: azdext.LocalErrorCategoryValidation,
-			Message:    "CU Viewer requires a local PDF, PNG, JPEG, BMP, HEIF, or HEIC file.",
-			Suggestion: "Use a supported source. AVIF and HEIF image sequences are not supported.",
-		}
+		return nil, localError(exterrors.CodeViewerSourceInvalid,
+			"The CU Viewer source could not be read.", "Use a readable local file.")
 	}
 	labels, warnings, err := loadAdjacentLabels(ctx, input, contentType)
 	if err != nil {
@@ -155,15 +153,33 @@ func (s *Session) show(
 			"The source changed before the viewer started.", "Keep the source unchanged and retry the command.")
 	}
 	data := struct {
-		Source        string          `json:"source"`
-		Name          string          `json:"name"`
-		Result        json.RawMessage `json:"result,omitempty"`
-		Labels        json.RawMessage `json:"labels,omitempty"`
-		FieldOrderURL string          `json:"fieldOrderUrl,omitempty"`
-		Warnings      []string        `json:"warnings,omitempty"`
+		Source         *string           `json:"source"`
+		ContentSources map[string]string `json:"contentSources,omitempty"`
+		Name           string            `json:"name"`
+		Result         json.RawMessage   `json:"result,omitempty"`
+		Labels         json.RawMessage   `json:"labels,omitempty"`
+		FieldOrderURL  string            `json:"fieldOrderUrl,omitempty"`
+		Warnings       []string          `json:"warnings,omitempty"`
 	}{
-		Source: "./source/" + url.PathEscape(s.sourceInfo.Name()),
-		Name:   s.sourceInfo.Name(), Result: response, Labels: s.labels, Warnings: s.warnings,
+		Name: s.sourceInfo.Name(), Result: response, Labels: s.labels, Warnings: s.warnings,
+	}
+	if s.sourceType != "" {
+		data.Source = new("./source/" + url.PathEscape(s.sourceInfo.Name()))
+	} else if strings.EqualFold(filepath.Ext(s.sourceInfo.Name()), ".zip") {
+		previews, err := newZIPPreviews(s.source, s.sourceInfo.Size(), response)
+		if err != nil {
+			data.Warnings = append(data.Warnings,
+				"The ZIP member index is invalid or exceeds preview limits. Analysis results are still available.")
+		} else if previews != nil {
+			s.zip = previews
+			data.ContentSources = previews.urls
+		} else {
+			data.Warnings = append(data.Warnings,
+				"No supported member of the outer ZIP can be previewed. Analysis results are still available.")
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 	}
 	s.fieldOrders = fieldOrders
 	if fieldOrders != nil {
@@ -204,7 +220,12 @@ func (s *Session) show(
 			"The default browser could not be opened. Local source and saved data were retained.",
 			"Configure a default browser and retry the command.")
 	}
-	for _, warning := range s.warnings {
+	warnings := data.Warnings
+	if data.Source == nil && len(data.ContentSources) == 0 && len(warnings) == 0 {
+		warnings = append([]string{"Source preview unavailable for this file format. Analysis results are still available."},
+			warnings...)
+	}
+	for _, warning := range warnings {
 		if _, err := fmt.Fprintln(s.output, "Warning:", warning); err != nil {
 			return localError(exterrors.CodeViewerOutputFailed,
 				"The CU Viewer warning could not be written.", "Check the command's diagnostic output destination.")
@@ -272,7 +293,7 @@ func (s *Session) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
 		http.Error(writer, "Method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	if name == s.sourcePath {
+	if s.sourceType != "" && name == s.sourcePath {
 		if !s.sourceUnchanged() {
 			http.Error(writer, "The viewer source is no longer available or has changed.", http.StatusGone)
 			return
@@ -281,6 +302,12 @@ func (s *Session) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
 		http.ServeContent(writer, request, s.sourceInfo.Name(), s.sourceInfo.ModTime(),
 			io.NewSectionReader(s.source, 0, s.sourceInfo.Size()))
 		return
+	}
+	if s.zip != nil {
+		if member := s.zip.routes[name]; member != nil {
+			s.serveZIPPreview(writer, request, member)
+			return
+		}
 	}
 	body := s.sessionJSON
 	if name != "session.json" {

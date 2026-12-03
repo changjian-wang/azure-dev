@@ -8,17 +8,21 @@ not served to the browser.
 ## Current source
 
 - Repository: cu-viewer.
-- Source commit: `dffbcf3dd5a916268f55c926f5e6fe08f8d77582` on `feature/cu-analyze-view`.
-- Included changes: Result previews single `span` objects as well as `spans` arrays and entries throughout each content.
+- Source commit: `7273d4561afeb046062480643473fa6d70a64af5` on `feature/cu-analyze-view`.
+- Included changes: The Viewer reads `2027-01-01` document results without dropping support for earlier versions.
+  The `contents` button opens a keyboard-accessible file tree with names, icons, and original zero-based indices. Folder groups are not selectable; the active or hovered entry's full path appears below the tree.
+  A session with `source: null` shows the full result without requesting the input file. For ZIP sessions it loads only the preview URL matching the selected content path, when present.
+  Result JSON locates descendant source groups and section/style spans within the selected content. Selections paint the current page and persist during manual paging. A pinned span shows the next highlighted page below the PDF when the current page has a highlight and a later source page also matches.
+  Result previews single `span` objects as well as `spans` arrays and entries throughout each content.
   Selecting a field in Fields and switching to Result reveals its original JSON node. Result and View Full Text can jump directly to a match number. Result source regions use filled highlights. Hovering can temporarily scroll to an offscreen source or preview another page; clicking pins the location.
   Field Name whitespace in the label and comparison views previews the same source as the field name; value columns still preview their own sources.
   Source flyouts flip above their anchor when there is not enough room below. Result previews `source` regions on hover and locates them on row click.
   Result and full-text search show the count between the arrows; the full-text arrows do not select the body.
 - Frontend package version: `0.0.0` (local preview source, not a published npm dependency).
 - Build command: `npm run build:viewer`, using Node.js 22.23.5 and the unchanged npm lockfile.
-- Imported on: 2026-12-02.
+- Imported on: 2026-12-03.
 - Payload: 229 plain files, including the root licenses.
-- Payload index SHA-256: `9c81d6a120507cbc06886e7fbadc545dc9bbd549f512fc00c39699c6d5c6b537`.
+- Payload index SHA-256: `dee802deff9111aa778f439e92ac303a6b011beb2acd5bc22f2d0905f35f9379`.
 - Index format: UTF-8 entries sorted by relative POSIX path, each containing the path, NUL, lowercase file SHA-256 and LF. Only served payload files are included, not this README or Go source.
 
 This local preview includes the header-free shell, pointer-transparent temporary

@@ -16,6 +16,9 @@ import (
 
 const cognitiveServicesScope = "https://cognitiveservices.azure.com/.default"
 
+// APIVersionChoices describes accepted values for CLI help and diagnostics.
+const APIVersionChoices = client.APIVersionChoices
+
 var resourceEndpointHostPattern = regexp.MustCompile(
 	`^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.(?:services\.ai\.azure\.com|cognitiveservices\.azure\.com)$`,
 )
@@ -62,12 +65,12 @@ func normalizeEndpoint(endpoint string, trustedTransport bool) (string, error) {
 	return parsed.String(), nil
 }
 
-// NormalizeAPIVersion applies the default and validates GA or date-formatted preview versions.
+// NormalizeAPIVersion applies the default and validates the requested version.
 func NormalizeAPIVersion(version string) (string, error) {
 	value, err := client.NormalizeAPIVersion(version)
 	if err != nil {
 		return "", validationError("unsupported_api_version",
-			"Select 2025-11-01 or a valid YYYY-MM-DD-preview API version.")
+			"Select an API version: "+APIVersionChoices+".")
 	}
 	return value, nil
 }
