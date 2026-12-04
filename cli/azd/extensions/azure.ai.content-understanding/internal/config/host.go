@@ -84,11 +84,15 @@ func Load(
 			}
 		}
 	}
-	user, err := ReadUserDefaults(ctx, client, SettingNames)
+	user, err := ReadUserDefaults(ctx, client, inheritedDefaultNames)
 	if err != nil {
 		return Resolved{}, err
 	}
 	result, err := resolve(options, process, values, section, user)
+	if err != nil {
+		return Resolved{}, err
+	}
+	result.ExtraHeaders, err = LoadExtraHeaders(ctx, client, process, values)
 	if err != nil {
 		return Resolved{}, err
 	}

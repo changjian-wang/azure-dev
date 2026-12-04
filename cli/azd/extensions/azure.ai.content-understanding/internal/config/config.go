@@ -26,7 +26,8 @@ type Options struct {
 }
 
 type Resolved struct {
-	APIKey           string `json:"-"`
+	APIKey           string                `json:"-"`
+	ExtraHeaders     cuclient.ExtraHeaders `json:"-"`
 	Environment      string
 	Endpoint         string
 	APIVersion       string
@@ -41,7 +42,7 @@ type Resolved struct {
 func ProcessValues() map[string]string {
 	values := make(map[string]string)
 	for _, key := range []string{
-		"CU_ENDPOINT", "CU_API_VERSION", "CU_DEFAULT_ANALYZER", "CU_API_KEY",
+		"CU_ENDPOINT", "CU_API_VERSION", "CU_DEFAULT_ANALYZER", "CU_API_KEY", ExtraHeadersSetting,
 		"AZD_ENVIRONMENT", "AZURE_TENANT_ID", "AZURE_SUBSCRIPTION_ID", "AZURE_RESOURCE_GROUP",
 	} {
 		if value, present := os.LookupEnv(key); present {

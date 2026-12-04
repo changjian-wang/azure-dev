@@ -43,6 +43,7 @@ type azdInfraHost struct {
 	client       *azdext.AzdClient
 	noPrompt     bool
 	output       io.Writer
+	diagnostics  io.Writer
 	outputFormat string
 }
 
@@ -57,7 +58,8 @@ func openInfraHost(cmd *cobra.Command, extCtx *azdext.ExtensionContext) (infraHo
 		output = io.Discard
 	}
 	return &azdInfraHost{
-		client: client, noPrompt: extCtx.NoPrompt, output: output, outputFormat: extCtx.OutputFormat,
+		client: client, noPrompt: extCtx.NoPrompt, output: output,
+		diagnostics: cmd.ErrOrStderr(), outputFormat: extCtx.OutputFormat,
 	}, nil
 }
 
@@ -252,6 +254,10 @@ func (h *azdInfraHost) Snapshot(ctx context.Context, name string) (infraSnapshot
 func (h *azdInfraHost) Capabilities(
 	ctx context.Context, snapshot infraSnapshot, request infra.PostRequest,
 ) (infra.PostCapabilities, infra.ModelCapabilities, error) {
+	headers, err := config.LoadExtraHeaders(ctx, h.client, config.ProcessValues(), snapshot.values)
+	if err != nil {
+		return nil, nil, err
+	}
 	// Provisioned tenant metadata identifies the resource tenant, not a guest user's access tenant.
 	response, err := h.client.Account().LookupTenant(ctx,
 		&azdext.LookupTenantRequest{SubscriptionId: request.Subscription})
@@ -268,6 +274,7 @@ func (h *azdInfraHost) Capabilities(
 	}
 	client, err := cuclient.NewRESTTransport(request.Endpoint, credential, &cuclient.TransportOptions{
 		APIVersion: request.APIVersion, Version: Version,
+		ExtraHeaders: headers, ExtraHeadersNotice: headers.Notice(h.diagnostics),
 	})
 	if err != nil {
 		return nil, nil, err

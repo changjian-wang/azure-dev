@@ -642,19 +642,26 @@ func TestPipelineLogsRedactTokensAndBodies(t *testing.T) {
 		log.SetListener(nil)
 		log.SetEvents()
 	})
-	client := newRESTTransport(t, DefaultAPIVersion, func(*http.Request) (*http.Response, error) {
-		result := response(403, `{"error":{"code":"Forbidden","message":"private-response-body"}}`)
-		result.Header.Set("Set-Cookie", "private-cookie")
-		return result, nil
+	headers, err := ParseExtraHeaders(`{"X-Client-Tag":"private-extra-header"}`)
+	require.NoError(t, err)
+	client, err := NewRESTTransport("https://resource.test", &testCredential{}, &TransportOptions{
+		ExtraHeaders: headers,
+		Transport: transportFunc(func(request *http.Request) (*http.Response, error) {
+			assert.Equal(t, "private-extra-header", request.Header.Get("X-Client-Tag"))
+			result := response(403, `{"error":{"code":"Forbidden","message":"private-response-body"}}`)
+			result.Header.Set("Set-Cookie", "private-cookie")
+			return result, nil
+		}),
 	})
-	_, err := client.Analyze(t.Context(), AnalyzeRequest{
+	require.NoError(t, err)
+	_, err = client.Analyze(t.Context(), AnalyzeRequest{
 		AnalyzerID: "custom", Mode: AnalysisModeAsync,
 		Input: Input{URL: "https://input.test/a?sig=private-query-value"},
 	})
 	require.Error(t, err)
 	require.NotEmpty(t, messages)
 	for _, secret := range []string{
-		"private-access-token", "private-response-body", "private-cookie", "private-query-value",
+		"private-access-token", "private-response-body", "private-cookie", "private-query-value", "private-extra-header",
 	} {
 		assert.NotContains(t, strings.Join(messages, "\n"), secret)
 	}
@@ -703,6 +710,29 @@ func TestDefaultTransportDoesNotFollowRedirect(t *testing.T) {
 	transport := newHTTPTransport(time.Second)
 	transport.Transport = source.Client().Transport
 	client, err := NewRESTTransport(source.URL, &testCredential{}, &TransportOptions{Transport: transport})
+	require.NoError(t, err)
+	_, err = client.GetAnalyzer(t.Context(), "custom")
+	require.Error(t, err)
+	assert.Zero(t, targetCalls)
+}
+
+func TestExtraHeadersStayOnTheSelectedCUOrigin(t *testing.T) {
+	targetCalls := 0
+	target := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		targetCalls++
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer target.Close()
+	source := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, "test-tag", r.Header.Get("X-Client-Tag"))
+		http.Redirect(w, r, target.URL, http.StatusTemporaryRedirect)
+	}))
+	defer source.Close()
+	headers, err := ParseExtraHeaders(`{"X-Client-Tag":"test-tag"}`)
+	require.NoError(t, err)
+	client, err := NewRESTTransport(source.URL, &testCredential{}, &TransportOptions{
+		Transport: source.Client(), ExtraHeaders: headers,
+	})
 	require.NoError(t, err)
 	_, err = client.GetAnalyzer(t.Context(), "custom")
 	require.Error(t, err)

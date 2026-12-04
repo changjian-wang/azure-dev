@@ -24,12 +24,11 @@ const maxErrorBodyBytes = 64 * 1024
 var serviceCodePattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$`)
 
 func newHTTPTransport(timeout time.Duration) *http.Client {
-	return &http.Client{
-		Timeout: timeout,
-		CheckRedirect: func(*http.Request, []*http.Request) error {
-			return http.ErrUseLastResponse
-		},
-	}
+	return &http.Client{Timeout: timeout, CheckRedirect: refuseRedirect}
+}
+
+func refuseRedirect(*http.Request, []*http.Request) error {
+	return http.ErrUseLastResponse
 }
 
 // Bound error responses before azcore's downloader and error policies buffer them.
@@ -38,6 +37,7 @@ type boundedErrorTransport struct {
 }
 
 func (t *boundedErrorTransport) Do(request *http.Request) (*http.Response, error) {
+	recordDispatch(request.Context())
 	response, err := t.inner.Do(request)
 	if err != nil {
 		return nil, err

@@ -26,6 +26,10 @@ var resourceEndpointHostPattern = regexp.MustCompile(
 type TransportOptions struct {
 	APIVersion string
 	Version    string
+	// ExtraHeaders apply only to requests through this CU client.
+	ExtraHeaders ExtraHeaders
+	// ExtraHeadersNotice runs before sending requests with extra headers.
+	ExtraHeadersNotice func() error
 	// RequestTimeout bounds each attempt, including reading its response body.
 	RequestTimeout time.Duration
 	// Transport is an optional trusted transport for tests or repository-approved networking.

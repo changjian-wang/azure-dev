@@ -274,6 +274,36 @@ an invoice amount. Original JSON responses and per-input usage stay intact.
 `--on-existing skip` only skips a local output that already exists. Skips
 neither request service reuse nor contribute to billed usage.
 
+### Show CU service timing
+
+Add `--time` to `analyze`, analyzer management and testing, `analyzer schema
+create`, `defaults`, or `doctor` to show client-observed service time in
+seconds. For example:
+
+```bash
+azd ai cu-pr analyze invoice.pdf --time --output json > result.json
+# stderr: CU timing: analyze call=0.42s polling=5.18s total=5.60s
+
+azd ai cu-pr analyzer show prebuilt-layout --time --output json > analyzer.json
+# stderr: CU timing: call=0.18s
+```
+
+For polling operations, `call` is the submission and its response transfer;
+`polling` runs from submission completion through the terminal response and
+includes waiting, server-directed delays, retries, and response transfer.
+`total` adds those two phases. Without polling, only `call` is shown. Analysis
+and test batches report each attempted input separately. Authentication,
+Azure management, local preparation and formatting, and the Viewer session
+are not included.
+
+Timing goes to stderr even when stdout is redirected or `--output-file` is used.
+It is printed in bright blue only on interactive stderr with `NO_COLOR` unset.
+Failures and cancellations report time for requests already dispatched,
+without changing the command's status, request behavior, or result format.
+Commands that make no CU requests (for example, dry runs, reopening a saved
+analysis, or building a schema template) produce no timing. Purely local
+commands such as `config` and `analyzer validate` do not accept `--time`.
+
 ### Migration from earlier preview versions
 
 `--llm-input` and analyze's `--output none` are removed immediately, without a
@@ -845,6 +875,7 @@ Service commands use one shared resolver, in this order:
 | Endpoint | `--endpoint`; process `CU_ENDPOINT`; applicable environment `CU_ENDPOINT`; user default `CU_ENDPOINT`; missing-setting error. |
 | API version | `--api-version`; process `CU_API_VERSION`; applicable environment `CU_API_VERSION`; user default `CU_API_VERSION`; `2025-11-01`. |
 | Default analyzer | `--analyzer`; process `CU_DEFAULT_ANALYZER`; applicable environment `CU_DEFAULT_ANALYZER`; user default `CU_DEFAULT_ANALYZER`; `prebuilt-layout`. |
+| Extra request headers | Process `CU_EXTRA_HEADERS`; applicable environment `CU_EXTRA_HEADERS`; shared user default `CU_EXTRA_HEADERS`; none. |
 | Model mappings | Explicit mappings; environment config `cu.modelDeployments`; empty mapping. |
 | Tenant | Process `AZURE_TENANT_ID`; selected environment `AZURE_TENANT_ID`; default deployment context for the default environment, or resolved subscription lookup for explicitly selected environments and endpoint-only use. Endpoint-only use without a tenant or subscription delegates to azd authentication. |
 | Subscription/resource group | Explicit resource selectors; process `AZURE_SUBSCRIPTION_ID` / `AZURE_RESOURCE_GROUP`; selected environment values; default deployment scope when applicable. |
@@ -866,8 +897,8 @@ before service authentication to prevent sending credentials to an untrusted ser
 This applies to endpoints supplied through flags, process variables, azd environments,
 user defaults, and Azure resource discovery.
 Explicitly empty command flags are rejected; empty process/environment values
-are treated as unset, except that an explicitly present empty `CU_API_KEY` is
-rejected. `config set` rejects empty values; use `config unset` to
+are treated as unset, except that an explicitly present empty `CU_API_KEY` or
+`CU_EXTRA_HEADERS` is rejected. `config set` rejects empty values; use `config unset` to
 remove a user default.
 
 `config get` and `config list` show stored CU user defaults, including values
@@ -875,7 +906,8 @@ inherited by `cu-pr`, without applying flag, shell, or project-environment
 overrides. Unsupported setting names are rejected by the shortcut.
 `config set` and `config unset` change only the calling build's namespace;
 unsetting a `cu-pr` override reveals the corresponding `cu` value if present.
-These commands do not accept `--environment`.
+The shared `CU_EXTRA_HEADERS` setting is the exception: either build changes the
+same value. These commands do not accept `--environment`.
 Direct `azd config` writes are validated when their values are used.
 Use `doctor` for effective values and sources. These CLI preferences are separate
 from resource-level model defaults managed by `azd ai cu defaults`.
@@ -903,6 +935,37 @@ for endpoint-only operation.
 For guest or cross-tenant access, the signed-in identity must have access through
 the appropriate tenant. A tenant ID does not grant resource permissions, and the
 extension does not infer a tenant from the endpoint.
+
+### Send extra CU request headers
+
+Set `CU_EXTRA_HEADERS` to a JSON object whose values are strings. For example,
+to opt in to Test in Production (TiP) and add a diagnostic tag:
+
+```bash
+azd ai cu-pr config set CU_EXTRA_HEADERS '{"x-ms-mmi-test-in-prod":"true","x-client-tag":"bug bash; path=%2F"}'
+azd ai cu-pr config get CU_EXTRA_HEADERS
+azd ai cu-pr analyzer show prebuilt-layout --output json > analyzer.json
+azd ai cu-pr config unset CU_EXTRA_HEADERS
+```
+
+`cu` and `cu-pr` share `extensions.ai-content-understanding.CU_EXTRA_HEADERS`.
+The same JSON text can be set with `azd env set CU_EXTRA_HEADERS` or in the
+process environment. The process value wins over an applicable azd environment,
+which wins over the shared user default. The first present value replaces the
+whole map; use `{}` to suppress inherited headers. JSON escapes are decoded
+once and text such as `%2F` is sent literally. Invalid JSON, non-string values,
+duplicate names (regardless of case), invalid HTTP names or values (including
+CR/LF), and overrides of authentication, transport, or CLI-managed headers are
+rejected.
+
+Headers apply to CU data-plane requests, including analyzer management,
+analysis, polling, retries, and explicitly selected CU endpoints. They are
+never added to input URLs, Azure management or authentication requests, or
+cross-origin redirects. On the first CU request the CLI prints the applied
+names and values to stderr, separately from redirected stdout and
+`--output-file`. The notice is not part of result data or telemetry.
+**Do not put secrets in these headers.** Values are visible in console notices,
+saved configuration, and potentially shell history.
 
 ### Environment-variable reference
 
@@ -936,6 +999,7 @@ or process scope inputs.
 | `CU_API_VERSION` | Service API version; defaults to `2025-11-01`. |
 | `CU_DEFAULT_ANALYZER` | Analysis default; `prebuilt-layout` when no override is configured. |
 | `CU_API_KEY` | Optional process-only resource key for CU data-plane requests; unset means Entra ID. Always redacted. |
+| `CU_EXTRA_HEADERS` | [Extra CU request headers](#send-extra-cu-request-headers) as a JSON object of string values; unset sends no extra headers unless inherited. Do not use secrets. |
 | `CU_ON_EXISTS` | Existing-result policy: `error` (default), `skip`, or `reanalyze`; `--on-existing` takes precedence. |
 | `AZD_ENVIRONMENT` | Project-environment selection; `--environment` takes precedence. |
 | `AZURE_TENANT_ID` | Entra user-access tenant; not looked up in API-key mode. |
@@ -1012,8 +1076,8 @@ and structured result fields never contain added color escapes.
 This branch installs as `azure.ai.content-understanding-pr` and runs as
 `azd ai cu-pr`. It can coexist with `azure.ai.content-understanding` (`azd ai cu`)
 in the same azd configuration. Installing or uninstalling either does not
-replace the other. Viewer field order and stored CU user defaults are separate
-by build. `cu-pr` reads missing endpoint, analyzer, and API version defaults
+replace the other. Viewer field order and stored CU user defaults, except
+`CU_EXTRA_HEADERS`, are separate by build. `cu-pr` reads missing endpoint, analyzer, and API version defaults
 from `cu` without copying them or reading credentials. Save a private override
 with `azd ai cu-pr config set` to take precedence over an inherited value.
 Process and project environment variables still override user defaults in

@@ -35,6 +35,8 @@ type userConfigServer struct {
 	err      error
 }
 
+const sharedExtraHeadersPath = "extensions.ai-content-understanding.CU_EXTRA_HEADERS"
+
 func (s *userConfigServer) Get(
 	_ context.Context, request *azdext.GetUserConfigRequest,
 ) (*azdext.GetUserConfigResponse, error) {
@@ -49,7 +51,11 @@ func (s *userConfigServer) Get(
 			if err := config.ValidateSettingName(name); err != nil {
 				return nil, status.Error(codes.InvalidArgument, "unexpected public configuration key")
 			}
-			value, found := s.public[name]
+			settings := s.public
+			if extensionidentity.Name == "cu" {
+				settings = s.settings
+			}
+			value, found := settings[name]
 			return &azdext.GetUserConfigResponse{Found: found, Value: value}, nil
 		}
 		return nil, status.Error(codes.InvalidArgument, "unexpected configuration namespace")
@@ -70,6 +76,13 @@ func (s *userConfigServer) Set(
 	if s.err != nil {
 		return nil, s.err
 	}
+	if request.Path == sharedExtraHeadersPath && extensionidentity.Name == "cu-pr" {
+		if s.public == nil {
+			s.public = make(map[string]json.RawMessage)
+		}
+		s.public[config.ExtraHeadersSetting] = request.Value
+		return &azdext.EmptyResponse{}, nil
+	}
 	name, ok := strings.CutPrefix(request.Path, config.UserConfigPath()+".")
 	if !ok {
 		return nil, status.Error(codes.InvalidArgument, "unexpected configuration namespace")
@@ -89,6 +102,10 @@ func (s *userConfigServer) Unset(
 	s.requests = append(s.requests, "unset:"+request.Path)
 	if s.err != nil {
 		return nil, s.err
+	}
+	if request.Path == sharedExtraHeadersPath && extensionidentity.Name == "cu-pr" {
+		delete(s.public, config.ExtraHeadersSetting)
+		return &azdext.EmptyResponse{}, nil
 	}
 	name, ok := strings.CutPrefix(request.Path, config.UserConfigPath()+".")
 	if !ok {
@@ -205,6 +222,49 @@ func TestCUConfigPreviewReadsPublicDefaultsAndWritesOnlyItsOwnNamespace(t *testi
 	defer user.mu.Unlock()
 	assert.Empty(t, user.settings, "listing and getting inherited values must not copy them into the preview namespace")
 	assert.Equal(t, json.RawMessage(`"2027-01-01"`), user.public["CU_API_VERSION"])
+}
+
+func TestCUConfigExtraHeadersUsesSharedKey(t *testing.T) {
+	user := &userConfigServer{}
+	if extensionidentity.Name == "cu-pr" {
+		user.settings = map[string]json.RawMessage{config.ExtraHeadersSetting: json.RawMessage(`"stale private value"`)}
+	}
+	startUserConfigHost(t, user)
+	const value = `{"x-client-tag":"bug bash; path=%2F; quoted=\"text\""}`
+	t.Setenv(config.ExtraHeadersSetting, "{}")
+	for _, args := range [][]string{
+		{"set", config.ExtraHeadersSetting, value},
+		{"get", config.ExtraHeadersSetting},
+		{"list"},
+	} {
+		stdout, stderr, err := executeRoot(t, append([]string{"config"}, args...)...)
+		require.NoError(t, err)
+		assert.Empty(t, stderr)
+		var got map[string]string
+		require.NoError(t, json.Unmarshal([]byte(stdout), &got))
+		assert.Equal(t, map[string]string{config.ExtraHeadersSetting: value}, got)
+	}
+	stdout, _, err := executeRoot(t, "config", "set", config.ExtraHeadersSetting, `{"x-tag":42}`)
+	require.ErrorContains(t, err, "JSON object")
+	assert.Empty(t, stdout)
+
+	stdout, stderr, err := executeRoot(t, "config", "unset", config.ExtraHeadersSetting)
+	require.NoError(t, err)
+	assert.Empty(t, stdout+stderr)
+	_, _, err = executeRoot(t, "config", "get", config.ExtraHeadersSetting)
+	require.ErrorContains(t, err, "not set")
+	user.mu.Lock()
+	defer user.mu.Unlock()
+	var writes []string
+	for _, request := range user.requests {
+		if !strings.HasPrefix(request, "get:") {
+			writes = append(writes, request)
+		}
+	}
+	assert.Equal(t, []string{"set:" + sharedExtraHeadersPath, "unset:" + sharedExtraHeadersPath}, writes)
+	if extensionidentity.Name == "cu-pr" {
+		assert.Equal(t, json.RawMessage(`"stale private value"`), user.settings[config.ExtraHeadersSetting])
+	}
 }
 
 func TestCUConfigValidatesBeforeHostAccess(t *testing.T) {

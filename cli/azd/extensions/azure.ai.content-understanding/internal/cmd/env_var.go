@@ -8,6 +8,7 @@ import (
 	"os"
 	"strings"
 
+	"azure.ai.content-understanding/internal/config"
 	"azure.ai.content-understanding/internal/cuclient"
 	"azure.ai.content-understanding/internal/exterrors"
 
@@ -48,6 +49,11 @@ var environmentVariables = []environmentVariableSpec{
 		Values: "nonempty key without whitespace or controls", Default: "unset; use Microsoft Entra ID",
 		Scope: "CU data-plane authentication", Precedence: "process only; unset to use Microsoft Entra ID",
 		Sensitive: true,
+	},
+	{
+		Name: config.ExtraHeadersSetting, Description: "Extra CU request headers; values appear on stderr. Do not use secrets.",
+		Values: "JSON object of header names and string values; {} disables inherited headers", Default: "unset",
+		Scope: "CU service requests only", Precedence: "process > azd environment > shared cu and cu-pr user config",
 	},
 	{
 		Name: "CU_ON_EXISTS", Description: "Policy for analysis output files that already exist.",

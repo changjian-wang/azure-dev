@@ -950,7 +950,7 @@ func TestInfraPostprovisionUsesAccessTenantInsteadOfProvisionedTenant(t *testing
 	assert.Contains(t, string(args), "guest-access-tenant")
 	assert.NotContains(t, string(args), "resource-tenant")
 	rpc.mu.Lock()
-	assert.Equal(t, []string{"tenant:provisioned-sub"}, rpc.calls)
+	assert.Equal(t, []string{"user-config:" + sharedExtraHeadersPath, "tenant:provisioned-sub"}, rpc.calls)
 	rpc.mu.Unlock()
 }
 

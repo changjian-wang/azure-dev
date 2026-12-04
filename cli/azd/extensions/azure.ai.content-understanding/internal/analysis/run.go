@@ -253,7 +253,11 @@ func analyzeInputs(
 					return
 				}
 				index := jobs[position]
-				item := analyzeWithProgress(ctx, client, inputs[index], index, llm, options)
+				itemCtx := ctx
+				if len(inputs) > 1 {
+					itemCtx = cuclient.WithTimingInput(ctx, index+1)
+				}
+				item := analyzeWithProgress(itemCtx, client, inputs[index], index, llm, options)
 				item.index = index
 				if !options.CaptureResponse {
 					item.response = nil

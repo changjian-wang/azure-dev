@@ -91,7 +91,7 @@ func newInfraCommand(extCtx *azdext.ExtensionContext, open infraHostFactory) *co
 		Name: "output", AllowedValues: []string{"default", "json", "none"},
 		Usage: "Output format: default (human-readable), json, or none",
 	})
-	group.AddCommand(generate, jsonCommand(modelCommand), jsonCommand(post))
+	group.AddCommand(generate, jsonCommand(timedCommand(modelCommand)), jsonCommand(timedCommand(post)))
 	return group
 }
 

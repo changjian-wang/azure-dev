@@ -9,11 +9,14 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"azure.ai.content-understanding/internal/config"
 	"azure.ai.content-understanding/internal/cuclient"
+	"azure.ai.content-understanding/internal/testutil"
 
 	"github.com/azure/azure-dev/cli/azd/pkg/azdext"
 	"github.com/spf13/cobra"
@@ -28,6 +31,79 @@ type serviceHTTPTransport func(*http.Request) (*http.Response, error)
 
 func (f serviceHTTPTransport) RoundTrip(request *http.Request) (*http.Response, error) {
 	return f(request)
+}
+
+func TestServiceExtraHeadersReachSubmissionPollingRetryAndManagementWithoutChangingOutput(t *testing.T) {
+	startUserConfigHost(t, &userConfigServer{})
+	t.Setenv("CU_API_KEY", "synthetic-test-key")
+	t.Setenv(config.ExtraHeadersSetting, `{"x-ms-mmi-test-in-prod":"true","x-client-tag":"bug bash; path=%2F"}`)
+	const endpoint = "https://selected.services.ai.azure.com"
+	const input = "https://input.test/document.pdf"
+	const notice = "CU extra headers: X-Client-Tag=\"bug bash; path=%2F\" X-Ms-Mmi-Test-In-Prod=\"true\"\n"
+	const result = `{"id":"op1","status":"Succeeded","result":{"contents":[]}}`
+	calls := map[string]int{}
+	original := http.DefaultTransport
+	t.Cleanup(func() { http.DefaultTransport = original })
+	http.DefaultTransport = serviceHTTPTransport(func(request *http.Request) (*http.Response, error) {
+		assert.Equal(t, "selected.services.ai.azure.com", request.URL.Host)
+		assert.Equal(t, "synthetic-test-key", request.Header.Get("Ocp-Apim-Subscription-Key"))
+		assert.Equal(t, "true", request.Header.Get("X-Ms-Mmi-Test-In-Prod"))
+		assert.Equal(t, "bug bash; path=%2F", request.Header.Get("X-Client-Tag"))
+		path := request.URL.Path
+		calls[path]++
+		status, body := http.StatusOK, result
+		header := http.Header{"Content-Type": {"application/json"}}
+		switch path {
+		case "/contentunderstanding/analyzers/prebuilt-layout:analyze":
+			assert.Equal(t, http.MethodPost, request.Method)
+			data, err := io.ReadAll(request.Body)
+			require.NoError(t, err)
+			assert.JSONEq(t, `{"inputs":[{"url":"`+input+`"}]}`, string(data))
+			status, body = http.StatusAccepted, `{"id":"op1","status":"NotStarted"}`
+			header.Set("Operation-Location", endpoint+"/contentunderstanding/analyzerResults/op1")
+		case "/contentunderstanding/analyzerResults/op1":
+			if calls[path] == 1 {
+				status, body = http.StatusServiceUnavailable, `{"error":{"code":"ServiceUnavailable"}}`
+			}
+		case "/contentunderstanding/analyzers/prebuilt-layout":
+			body = `{"analyzerId":"prebuilt-layout","status":"ready"}`
+		default:
+			t.Errorf("unexpected request: %s %s", request.Method, request.URL)
+			status = http.StatusNotFound
+		}
+		return &http.Response{
+			StatusCode: status, Header: header, Body: io.NopCloser(strings.NewReader(body)), Request: request,
+		}, nil
+	})
+	args := []string{"analyze", "--endpoint", endpoint, "--url", input, "--output", "json"}
+	_, stderr, err := executeRoot(t, append(args, "--dry-run", "--time")...)
+	require.NoError(t, err)
+	assert.Empty(t, stderr)
+	assert.Empty(t, calls)
+
+	stdout, stderr, err := executeRoot(t, append(args, "--pretty=false")...)
+	require.NoError(t, err)
+	assert.JSONEq(t, result, stdout)
+	assert.Equal(t, notice, stderr)
+	assert.Equal(t, 2, calls["/contentunderstanding/analyzerResults/op1"])
+
+	output := filepath.Join(testutil.TempDir(t), "result.json")
+	stdout, stderr, err = executeRoot(t, append(args, "--output-file", output, "--time")...)
+	require.NoError(t, err)
+	assert.NotContains(t, stdout, "bug bash")
+	assert.NotContains(t, stdout, "CU timing")
+	assert.Regexp(t, `^CU timing: analyze call=[0-9]+\.[0-9]{2}s polling=[0-9]+\.[0-9]{2}s total=[0-9]+\.[0-9]{2}s\n$`,
+		strings.TrimPrefix(stderr, notice))
+	saved, err := os.ReadFile(output) // #nosec G304 -- Reads the result from this test's private directory.
+	require.NoError(t, err)
+	assert.JSONEq(t, result, string(saved))
+
+	stdout, stderr, err = executeRoot(t, "analyzer", "show", "prebuilt-layout",
+		"--endpoint", endpoint, "--output", "json", "--time")
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"analyzerId":"prebuilt-layout","status":"ready"}`, stdout)
+	assert.Regexp(t, `^CU timing: call=[0-9]+\.[0-9]{2}s\n$`, strings.TrimPrefix(stderr, notice))
+	assert.Equal(t, 1, calls["/contentunderstanding/analyzers/prebuilt-layout"])
 }
 
 func TestServiceKeyAuthenticationWithoutAzureLogin(t *testing.T) {

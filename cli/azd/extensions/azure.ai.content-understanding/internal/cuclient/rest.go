@@ -60,11 +60,25 @@ func newRESTTransportWithCredential(
 	if transport == nil {
 		transport = newHTTPTransport(settings.RequestTimeout)
 	}
+	if len(settings.ExtraHeaders.values) != 0 {
+		if client, ok := transport.(*http.Client); ok {
+			// A client that follows redirects would copy custom headers to the redirected request.
+			noRedirects := *client
+			noRedirects.CheckRedirect = refuseRedirect
+			transport = &noRedirects
+		}
+		transport = &extraHeadersTransport{
+			inner: &boundedErrorTransport{inner: transport}, headers: settings.ExtraHeaders,
+			notice: settings.ExtraHeadersNotice,
+		}
+	} else {
+		transport = &boundedErrorTransport{inner: transport}
+	}
 	retryOptions := policy.RetryOptions{MaxRetries: 2, TryTimeout: settings.RequestTimeout}
 	clientOptions := &restclient.ClientOptions{
 		APIVersion: settings.APIVersion,
 		ClientOptions: azcore.ClientOptions{
-			Transport: &boundedErrorTransport{inner: transport},
+			Transport: transport,
 			Retry:     retryOptions,
 			PerCallPolicies: []policy.Policy{
 				&restPolicy{endpoint: normalized, apiVersion: settings.APIVersion, retry: retryOptions},
@@ -139,11 +153,10 @@ func (c *RESTTransport) CreateAnalyzer(
 	if err := request.Validate(); err != nil {
 		return AnalyzerResponse{}, err
 	}
-	poller, err := c.client.BeginCreateAnalyzer(ctx, request.AnalyzerID, request.Definition)
-	if err != nil {
-		return AnalyzerResponse{}, restOperationDomainError(err, "analyzer")
-	}
-	value, err := poller.PollUntilDone(ctx, &runtime.PollUntilDoneOptions{Frequency: c.pollInterval})
+	value, err := pollOperation(ctx, "analyzer create", c.pollInterval,
+		func(ctx context.Context) (*runtime.Poller[restclient.AnalyzerResponse], error) {
+			return c.client.BeginCreateAnalyzer(ctx, request.AnalyzerID, request.Definition)
+		})
 	if err != nil {
 		return AnalyzerResponse{}, restOperationDomainError(err, "analyzer")
 	}
@@ -186,15 +199,14 @@ func (c *RESTTransport) CopyAnalyzer(
 	if err := request.Validate(); err != nil {
 		return AnalyzerResponse{}, err
 	}
-	poller, err := c.client.BeginCopyAnalyzer(ctx, request.DestinationAnalyzerID, restclient.CopyAnalyzerRequest{
-		SourceAnalyzerID:      request.SourceAnalyzerID,
-		SourceAzureResourceID: request.SourceAzureResourceID,
-		SourceRegion:          request.SourceRegion,
-	})
-	if err != nil {
-		return AnalyzerResponse{}, restOperationDomainError(err, "analyzer")
-	}
-	value, err := poller.PollUntilDone(ctx, &runtime.PollUntilDoneOptions{Frequency: c.pollInterval})
+	value, err := pollOperation(ctx, "analyzer copy", c.pollInterval,
+		func(ctx context.Context) (*runtime.Poller[restclient.AnalyzerResponse], error) {
+			return c.client.BeginCopyAnalyzer(ctx, request.DestinationAnalyzerID, restclient.CopyAnalyzerRequest{
+				SourceAnalyzerID:      request.SourceAnalyzerID,
+				SourceAzureResourceID: request.SourceAzureResourceID,
+				SourceRegion:          request.SourceRegion,
+			})
+		})
 	if err != nil {
 		return AnalyzerResponse{}, restOperationDomainError(err, "analyzer")
 	}
@@ -240,20 +252,15 @@ func (c *RESTTransport) Analyze(ctx context.Context, request AnalyzeRequest) (An
 	if err != nil {
 		return AnalyzeResponse{}, err
 	}
-	submissionCtx := ctx
-	if request.Reuse {
-		submissionCtx = policy.WithHTTPHeader(ctx, http.Header{"X-Ms-Analysis-Reuse": {"true"}})
-	}
 	var value restclient.AnalyzeResponse
+	var submit func(context.Context) (*runtime.Poller[restclient.AnalyzeResponse], error)
 	if request.Input.Body != nil {
 		body := streaming.NopCloser(request.Input.Body)
 		if request.Mode == AnalysisModeInline {
 			value, err = c.client.AnalyzeBinaryInline(ctx, request.AnalyzerID, body, contentType)
 		} else {
-			var poller *runtime.Poller[restclient.AnalyzeResponse]
-			poller, err = c.client.BeginAnalyzeBinary(submissionCtx, request.AnalyzerID, body, contentType)
-			if err == nil {
-				value, err = poller.PollUntilDone(ctx, &runtime.PollUntilDoneOptions{Frequency: c.pollInterval})
+			submit = func(ctx context.Context) (*runtime.Poller[restclient.AnalyzeResponse], error) {
+				return c.client.BeginAnalyzeBinary(ctx, request.AnalyzerID, body, contentType)
 			}
 		}
 	} else {
@@ -263,12 +270,19 @@ func (c *RESTTransport) Analyze(ctx context.Context, request AnalyzeRequest) (An
 		if request.Mode == AnalysisModeInline {
 			value, err = c.client.AnalyzeInline(ctx, request.AnalyzerID, input)
 		} else {
-			var poller *runtime.Poller[restclient.AnalyzeResponse]
-			poller, err = c.client.BeginAnalyze(submissionCtx, request.AnalyzerID, input)
-			if err == nil {
-				value, err = poller.PollUntilDone(ctx, &runtime.PollUntilDoneOptions{Frequency: c.pollInterval})
+			submit = func(ctx context.Context) (*runtime.Poller[restclient.AnalyzeResponse], error) {
+				return c.client.BeginAnalyze(ctx, request.AnalyzerID, input)
 			}
 		}
+	}
+	if submit != nil {
+		value, err = pollOperation(ctx, "analyze", c.pollInterval,
+			func(ctx context.Context) (*runtime.Poller[restclient.AnalyzeResponse], error) {
+				if request.Reuse {
+					ctx = policy.WithHTTPHeader(ctx, http.Header{"X-Ms-Analysis-Reuse": {"true"}})
+				}
+				return submit(ctx)
+			})
 	}
 	if err != nil {
 		return AnalyzeResponse{}, restOperationDomainError(err, "analysis")
@@ -363,8 +377,11 @@ func (p *restPolicy) Do(request *policy.Request) (*http.Response, error) {
 	if request.Raw().Method != http.MethodGet && request.Raw().Method != http.MethodHead {
 		retry.MaxRetries = -1
 	}
-	request = request.WithContext(policy.WithRetryOptions(request.Raw().Context(), retry))
+	ctx, clock := withCallClock(request.Raw().Context())
+	request = request.WithContext(policy.WithRetryOptions(ctx, retry))
+	// The SDK finishes retries and downloads the response body before Next returns.
 	response, err := request.Next()
+	clock.finish()
 	if err != nil || response.StatusCode < 200 || response.StatusCode >= 300 {
 		return response, err
 	}
@@ -439,6 +456,10 @@ type safeTokenCredential struct {
 func (c safeTokenCredential) GetToken(
 	ctx context.Context, options policy.TokenRequestOptions,
 ) (azcore.AccessToken, error) {
+	if clock := getTiming(ctx).operation; clock != nil && clock.polling {
+		start := time.Now()
+		defer func() { clock.auth += time.Since(start) }()
+	}
 	token, err := c.inner.GetToken(ctx, options)
 	if err != nil {
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {

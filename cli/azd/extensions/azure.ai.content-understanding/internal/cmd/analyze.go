@@ -37,6 +37,7 @@ type analyzeOptions struct {
 	yes         bool
 	pretty      bool
 	view        bool
+	timing      bool
 }
 
 func newAnalyzeCommand(
@@ -111,6 +112,7 @@ func newAnalyzeCommand(
 	flags.BoolVar(&options.reuse, "reuse", false, "Request best-effort service-side reuse of previous analysis (async only)")
 	flags.BoolVar(&options.usage, "usage", false,
 		"Include usage in Markdown front matter, JSON output, summaries, and reports")
+	flags.BoolVar(&options.timing, "time", false, timingHelp)
 	flags.BoolVarP(&options.pretty, "pretty", "p", true,
 		"Pretty-print terminal output; false keeps original content; do not specify when saving results")
 	flags.StringVar(&options.output.File, "output-file", "", "Save one result to this file")
@@ -276,13 +278,15 @@ func runAnalyzeCommand(
 			}
 		}
 	}
-	execution, err := executeAnalysis(ctx, cmd.OutOrStdout(), extCtx.OutputFormat,
+	timingCtx, flushTiming := collectCUTiming(ctx, cmd.ErrOrStderr(), options.timing)
+	execution, err := executeAnalysis(timingCtx, cmd.OutOrStdout(), extCtx.OutputFormat,
 		func(ctx context.Context, progress func(int, analysis.Input, bool) error) (analysis.Execution, error) {
 			return analysis.Execute(ctx, session.client, plan, analysis.RunOptions{
 				Analyzer: session.analyzer, Mode: mode, Concurrency: options.concurrency, Usage: options.usage,
 				Reuse: options.reuse, Progress: progress, CaptureResponse: options.view,
 			})
 		})
+	flushTiming()
 	if options.reuse {
 		err = errors.Join(err, writeAnalyzeReuse(cmd.ErrOrStderr(), inputs, execution))
 	}

@@ -108,10 +108,7 @@ func newAnalyzerCommand(extCtx *azdext.ExtensionContext, open sessionFactory) *c
 		cmd.RunE = func(cmd *cobra.Command, args []string) error {
 			return exterrors.FromError(runAnalyzerCommand(cmd, extCtx, open, action, options, args))
 		}
-		group.AddCommand(azdext.RegisterFlagOptions(cmd, azdext.FlagOptions{
-			Name: "output", AllowedValues: []string{"default", "json", "none"},
-			Usage: "Output format: default (complete JSON), json, or none",
-		}))
+		group.AddCommand(jsonCommand(timedCommand(cmd)))
 	}
 	return group
 }

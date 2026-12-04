@@ -43,7 +43,8 @@ func openServiceSession(
 	if err != nil {
 		return nil, err
 	}
-	client, err := runtime.serviceClient(runtime.Config.Endpoint)
+	notice := runtime.Config.ExtraHeaders.Notice(cmd.ErrOrStderr())
+	client, err := runtime.serviceClient(runtime.Config.Endpoint, notice)
 	if err != nil {
 		runtime.Close()
 		return nil, exterrors.FromError(err)
@@ -68,7 +69,7 @@ func openServiceSession(
 			return resolver.Resolve(ctx, resource, subscription, group, runtime.Config.Scope)
 		},
 		clientForEndpoint: func(endpoint string) (cuclient.Client, error) {
-			return runtime.serviceClient(endpoint)
+			return runtime.serviceClient(endpoint, notice)
 		},
 		confirm: func(ctx context.Context, message string) (bool, error) {
 			response, err := runtime.Client.Prompt().Confirm(ctx, &azdext.ConfirmRequest{
@@ -95,8 +96,10 @@ func (r *runtimeContext) authentication() string {
 	return "Microsoft Entra ID"
 }
 
-func (r *runtimeContext) serviceClient(endpoint string) (*cuclient.RESTTransport, error) {
-	options := &cuclient.TransportOptions{APIVersion: r.Config.APIVersion, Version: Version}
+func (r *runtimeContext) serviceClient(endpoint string, notice func() error) (*cuclient.RESTTransport, error) {
+	options := &cuclient.TransportOptions{
+		APIVersion: r.Config.APIVersion, Version: Version, ExtraHeaders: r.Config.ExtraHeaders, ExtraHeadersNotice: notice,
+	}
 	if r.Config.APIKey == "" {
 		return cuclient.NewRESTTransport(endpoint, r.Credential, options)
 	}
@@ -117,7 +120,7 @@ func serviceCommand(cmd *cobra.Command, options *config.Options) *cobra.Command 
 		"Azure CU resource endpoint (services.ai.azure.com or cognitiveservices.azure.com; HTTPS port 443)")
 	cmd.Flags().StringVar(&options.APIVersion, "api-version", "",
 		"CU API version: "+cuclient.APIVersionChoices+" (default: resolved setting or GA)")
-	return jsonCommand(cmd)
+	return jsonCommand(timedCommand(cmd))
 }
 
 func jsonCommand(cmd *cobra.Command) *cobra.Command {

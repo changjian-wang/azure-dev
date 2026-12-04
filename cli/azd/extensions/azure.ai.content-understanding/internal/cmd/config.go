@@ -5,6 +5,7 @@ package cmd
 
 import (
 	"encoding/json"
+	"strings"
 
 	"azure.ai.content-understanding/internal/config"
 	"azure.ai.content-understanding/internal/extensionidentity"
@@ -19,12 +20,14 @@ func newConfigCommand(extCtx *azdext.ExtensionContext) *cobra.Command {
 		Use: "config", Short: "Manage CU user defaults without an azd project",
 		Long: "Manage CU defaults in azd user configuration under " + path + ".\n" +
 			"Uses the same store as azd config, without requiring an azd project or sign-in.\n" +
-			"Supported names: CU_ENDPOINT, CU_DEFAULT_ANALYZER, CU_API_VERSION (case-sensitive).\n" +
-			"These commands show stored user defaults, not effective settings; use doctor for effective values and sources.",
+			"Supported names: " + strings.Join(config.SettingNames, ", ") + " (case-sensitive).\n" +
+			"These commands show stored user defaults, not effective settings; use doctor for effective values and sources.\n" +
+			"CU_EXTRA_HEADERS is a JSON object shared by cu and cu-pr. Values are visible in config and stderr; " +
+			"do not use secrets.",
 	}
 	if extensionidentity.Name == "cu-pr" {
 		group.Long += "\nMissing defaults are inherited from the public cu configuration. " +
-			"Set and unset only change cu-pr defaults."
+			"Except for CU_EXTRA_HEADERS, set and unset only change cu-pr defaults."
 	}
 	for _, spec := range []struct {
 		name, use, short, example string
@@ -72,7 +75,7 @@ func newConfigCommand(extCtx *azdext.ExtensionContext) *cobra.Command {
 					return err
 				}
 				_, err = client.UserConfig().Set(ctx, &azdext.SetUserConfigRequest{
-					Path: path + "." + args[0], Value: value,
+					Path: config.UserSettingPath(args[0]), Value: value,
 				})
 				if err != nil {
 					return err
@@ -80,7 +83,7 @@ func newConfigCommand(extCtx *azdext.ExtensionContext) *cobra.Command {
 				return writeServiceResult(cmd, extCtx.OutputFormat, map[string]string{args[0]: args[1]})
 			case "unset":
 				_, err := client.UserConfig().Unset(ctx, &azdext.UnsetUserConfigRequest{
-					Path: path + "." + args[0],
+					Path: config.UserSettingPath(args[0]),
 				})
 				return err
 			default:

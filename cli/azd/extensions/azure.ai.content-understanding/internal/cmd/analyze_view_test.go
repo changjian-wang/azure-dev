@@ -238,7 +238,7 @@ func TestAnalyzeViewOpensSkippedOutputWithoutService(t *testing.T) {
 
 			v := &fakeAnalyzeViewer{}
 			got, stderr, err := replay.executeWithViewer(t.Context(), v.prepare,
-				append(args, "--view", "--report-file", viewReport)...)
+				append(args, "--view", "--time", "--report-file", viewReport)...)
 			require.NoError(t, err)
 			assert.Equal(t, want, got)
 			assert.Equal(t, "Viewer status.\n", stderr)

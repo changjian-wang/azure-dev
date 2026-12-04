@@ -369,7 +369,7 @@ func TestUserDefaultsPrecedenceAndSources(t *testing.T) {
 			assert.Equal(t, "https://"+test.endpoint+".services.ai.azure.com/contentunderstanding", result.Endpoint)
 			assert.Equal(t, test.version, result.APIVersion)
 			assert.Equal(t, test.analyzer, result.DefaultAnalyzer)
-			for _, name := range SettingNames {
+			for _, name := range inheritedDefaultNames {
 				assert.Contains(t, result.Sources[name], test.source)
 			}
 		})

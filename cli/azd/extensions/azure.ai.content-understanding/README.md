@@ -104,7 +104,8 @@ The private `azd ai cu-pr` build uses `extensions.ai-content-understanding-pr`
 for its own user defaults. It inherits any missing `CU_ENDPOINT`,
 `CU_DEFAULT_ANALYZER`, and `CU_API_VERSION` values from `cu` on read, without
 copying them. `config set` and `config unset` change only the calling build's
-namespace.
+namespace, except for [CU_EXTRA_HEADERS](docs/usage.md#send-extra-cu-request-headers),
+which both builds read and write in the public namespace.
 
 Process variables still override saved settings. Clear the session endpoint to
 use the saved default:

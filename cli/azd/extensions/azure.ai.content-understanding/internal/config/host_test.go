@@ -9,6 +9,7 @@ import (
 	"errors"
 	"net"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -79,10 +80,13 @@ func userConfigReads(missing ...string) []string {
 	calls := []string{"user:" + UserConfigPath()}
 	if extensionidentity.Name == "cu-pr" {
 		for _, name := range missing {
+			if name == ExtraHeadersSetting {
+				continue
+			}
 			calls = append(calls, "user:"+publicUserConfigPath+"."+name)
 		}
 	}
-	return calls
+	return append(calls, "user:"+publicUserConfigPath+"."+ExtraHeadersSetting)
 }
 
 type userConfigHost struct {
@@ -206,6 +210,49 @@ func TestLoadDefaultEnvironment(t *testing.T) {
 	assert.Equal(t, slices.Concat(
 		[]string{"current", "values:dev", "config:dev:cu"}, userConfigReads(SettingNames...), []string{"deployment"},
 	), h.calls())
+}
+
+func TestLoadExtraHeadersUsesOneCompleteMap(t *testing.T) {
+	for _, tt := range []struct {
+		name        string
+		process     *string
+		project     *string
+		want        string
+		invalid     bool
+		readDefault bool
+	}{
+		{name: "stored", want: "CU extra headers: X-User=\"saved\"\n", readDefault: true},
+		{name: "project", project: new(`{"X-Project":"project"}`), want: "CU extra headers: X-Project=\"project\"\n"},
+		{name: "process", process: new(`{"X-Process":"process"}`), project: new("not JSON"),
+			want: "CU extra headers: X-Process=\"process\"\n"},
+		{name: "empty process map", process: new("{}"), project: new(`{"X-Project":"project"}`)},
+		{name: "empty project map", project: new("{}")},
+		{name: "invalid process does not fall back", process: new(""), project: new("{}"), invalid: true},
+		{name: "invalid project does not fall back", project: new("not JSON"), invalid: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			h := validHost()
+			h.public = map[string]json.RawMessage{ExtraHeadersSetting: json.RawMessage(`"{\"X-User\":\"saved\"}"`)}
+			if tt.project != nil {
+				h.values = append(h.values, &azdext.KeyValue{Key: ExtraHeadersSetting, Value: *tt.project})
+			}
+			process := map[string]string{}
+			if tt.process != nil {
+				process[ExtraHeadersSetting] = *tt.process
+			}
+			ctx := azdext.WithAccessToken(t.Context(), "private-host-token")
+			result, err := Load(ctx, hostClient(t, h), "", Options{}, process)
+			if tt.invalid {
+				require.ErrorContains(t, err, "CU_EXTRA_HEADERS")
+			} else {
+				require.NoError(t, err)
+				var notice strings.Builder
+				require.NoError(t, result.ExtraHeaders.Notice(&notice)())
+				assert.Equal(t, tt.want, notice.String())
+			}
+			assert.Equal(t, tt.readDefault, slices.Contains(h.calls(), "user:"+publicUserConfigPath+"."+ExtraHeadersSetting))
+		})
+	}
 }
 
 func TestLoadSelectedEnvironment(t *testing.T) {
