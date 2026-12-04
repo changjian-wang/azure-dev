@@ -101,7 +101,10 @@ The CU shortcut uses the same user configuration as `azd config`. For `azd ai cu
 setting `CU_ENDPOINT` above is equivalent to
 `azd config set extensions.ai-content-understanding.CU_ENDPOINT <endpoint>`.
 The private `azd ai cu-pr` build uses `extensions.ai-content-understanding-pr`
-for its own user defaults.
+for its own user defaults. It inherits any missing `CU_ENDPOINT`,
+`CU_DEFAULT_ANALYZER`, and `CU_API_VERSION` values from `cu` on read, without
+copying them. `config set` and `config unset` change only the calling build's
+namespace.
 
 Process variables still override saved settings. Clear the session endpoint to
 use the saved default:
@@ -230,9 +233,9 @@ azd ai cu analyze invoice.pdf -a prebuilt-invoice --output json --output-file in
 ```
 
 To view the complete analysis result for one local file, add `--view`. PDFs
-and supported images open with source preview. For ZIP inputs, select a matching
-PDF or supported image from the outer archive in `contents`. Other entries
-and formats still show the analysis results without source preview. For local
+and supported images open with source preview. In `contents`, select a matching
+PDF or supported image from the outer archive, or a PDF in one nested ZIP.
+Other entries and formats still show the analysis results without source preview. For local
 PDF inputs, an adjacent `<PDF>.labels.json` is loaded automatically and compared
 with that analysis:
 

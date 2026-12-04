@@ -251,6 +251,29 @@ azd ai cu analyze invoice.pdf --output json --pretty=false \
 
 This extracts only the first content, not all segments of a multi-content result.
 
+### Request analysis reuse
+
+With an API version and endpoint that support reuse, use `azd ai cu-pr analyze
+--reuse` to opt in to service-side reuse. The CLI sends
+`x-ms-analysis-reuse: true` on each async analysis submission. This is best
+effort: a miss runs a normal analysis and can incur charges. `--inline` cannot
+be combined with `--reuse`.
+
+```powershell
+azd ai cu-pr analyze invoice.pdf --api-version 2027-01-01 --reuse --usage --report-file reuse-report.json
+```
+
+For each completed analysis, stderr and the report's per-input `reuse` field
+show `reused (no charge)` or `not reused`, based on `usage.analysisReused`. If
+the field is absent, the CLI shows `reuse status not reported` rather than
+assuming a hit or miss. With `--usage`, stderr and the report's `billed_usage`
+sum the supported usage counters from completed responses, excluding only
+confirmed hits. The totals reflect the counters returned by the service, not
+an invoice amount. Original JSON responses and per-input usage stay intact.
+
+`--on-existing skip` only skips a local output that already exists. Skips
+neither request service reuse nor contribute to billed usage.
+
 ### Migration from earlier preview versions
 
 `--llm-input` and analyze's `--output none` are removed immediately, without a
@@ -400,14 +423,19 @@ azd ai cu analyze sample_invoice.pdf --analyzer prebuilt-invoice --view
 - The Viewer previews PDF, PNG, JPEG, BMP, and supported HEIF/HEIC still
   images. Other analyzable files still open the results. For a ZIP input,
   such as `azd ai cu analyze my-files.zip --view`, select a member in `contents`
-  to preview it if its full returned path matches a supported file in the
-  outer archive. Files in ordinary ZIP directories can be previewed; nested
-  ZIP archives are not opened. A missing, unsupported or oversized member
-  still displays its result. Failed analysis still returns an error.
-- ZIP preview does not write extracted files to disk. It accepts archives up
-  to 64 MiB with at most 4,096 entries and at most 4 MiB read for indexing.
-  Each previewable member is limited to 64 MiB uncompressed. The limits apply
-  to preview, not to analysis.
+  to preview it if its full returned path matches a supported outer member
+  or a PDF in one nested ZIP. Ordinary directory prefixes are allowed; deeper
+  ZIP levels are not opened. A missing, unsupported or oversized member
+  still displays its result. When a file has no source preview, the left pane
+  shows `Source preview unavailable` above the extracted Markdown or its empty
+  state, without the source toolbar. Other result tabs remain available on
+  the right, but Markdown is not duplicated there. Failed analysis still
+  returns an error.
+- ZIP preview does not write extracted files to disk. The outer archive is
+  limited to 64 MiB and 4,096 entries. Referenced nested ZIPs have a separate
+  shared budget of 64 MiB expanded and 4,096 entries. Each archive uses at
+  most 4 MiB of index reads, and each previewable file is limited to 64 MiB
+  uncompressed. These limits apply to preview, not to analysis.
 - `--view` does not require `--output json`. It always receives the complete
   response, including unknown fields and exact JSON numbers, while console and
   saved-file output continue to follow their existing options.
@@ -484,6 +512,9 @@ fields, including table-only layout results, it is hidden and nonempty Markdown
 becomes the default; other available views remain valid fallbacks. Source-table
 requests do not select a hidden Fields tab or create extracted fields.
 
+Markdown preserves HTML table captions. Ordinary tables wrap within the
+viewer pane, with horizontal scrolling available for tables that do not fit.
+
 Field/source previews are transparent to mouse hits and dismiss immediately when
 the pointer leaves the actual field/source region. They appear below the source
 when possible and above it if there is not enough room below, without scrolling
@@ -547,7 +578,31 @@ regions with a darker fill and solid outlines. Press **Escape** to clear the
 highlight. The fill leaves source text visible. Selecting coordinate text or
 choosing **View Full Text** does not pin the row. This works for fields, OCR
 lines, table cells, and other source rows. Invalid coordinates and missing
-pages do not trigger navigation.
+pages do not trigger navigation. Dragging either PDF scrollbar moves the
+viewport without clearing the selected Result location or its highlights.
+
+Activate the selected locator again (**Clear location**) to remove its
+highlight and any continuation button without moving the PDF. An unselected
+locator switches directly to its source.
+
+Descendant-source groups and individual or whole-array span locators keep the
+current page if it has a match. Otherwise, they jump to the first previewable
+page with highlights. If none of the matches can be previewed, the Viewer
+shows a notice without turning the page. Locating an offscreen match scrolls
+only the PDF viewport, keeping the zoom and the Result scroll position. If a
+group will not fit, the Viewer keeps an already visible match or brings the
+nearest one into view.
+
+After locating a `sections` or `styles` entry in a PDF, use **Continues on
+page N** to jump to the next page with highlights and keep the same entry
+selected. The button stays in the lower-right corner of the source viewport
+while you zoom or pan. It is not shown on the last highlighted page.
+
+Use **Locate all spans** on a `sections` or `styles` array to highlight all its
+matching words on the current page. Each matching section or style entry gets
+its own padded dashed outline; overlapping entries do not darken the word
+highlights. Individual entry locators still show word highlights without the
+group outlines.
 
 Result span previews use Fields-style pointed popups instead of native browser
 tooltips. Hover a single `span`, a `spans` array or one of its entries, or focus
@@ -772,7 +827,7 @@ not trigger asynchronous polling or fallback.
 Endpoint, default analyzer, and API version use the exact, case-sensitive names
 `CU_ENDPOINT`, `CU_DEFAULT_ANALYZER`, and `CU_API_VERSION` across process
 variables, azd environment values, and CU user defaults. There are no alternate
-setting names or compatibility fallbacks: `FOUNDRY_ENDPOINT`,
+setting names: `FOUNDRY_ENDPOINT`,
 `cu.defaultAnalyzer`, and `cu.apiVersion` are not read as substitutes.
 
 Service commands use one shared resolver, in this order:
@@ -781,7 +836,8 @@ Service commands use one shared resolver, in this order:
 2. Process environment variables.
 3. Applicable azd project-environment values.
 4. CU user defaults in azd user configuration: `extensions.ai-content-understanding`
-   for `cu` or `extensions.ai-content-understanding-pr` for `cu-pr`.
+   for `cu`. For `cu-pr`, use `extensions.ai-content-understanding-pr` first
+   and inherit missing CU keys from the `cu` namespace.
 5. Built-in defaults, or an actionable missing-setting error.
 
 | Setting | Highest to lowest priority |
@@ -814,10 +870,12 @@ are treated as unset, except that an explicitly present empty `CU_API_KEY` is
 rejected. `config set` rejects empty values; use `config unset` to
 remove a user default.
 
-`config get` and `config list` show only stored CU user defaults, not merged
-effective settings. Unsupported setting names are rejected by the shortcut.
-`config unset` removes only the user default; it does not change shell variables
-or an azd environment. These commands do not accept `--environment`.
+`config get` and `config list` show stored CU user defaults, including values
+inherited by `cu-pr`, without applying flag, shell, or project-environment
+overrides. Unsupported setting names are rejected by the shortcut.
+`config set` and `config unset` change only the calling build's namespace;
+unsetting a `cu-pr` override reveals the corresponding `cu` value if present.
+These commands do not accept `--environment`.
 Direct `azd config` writes are validated when their values are used.
 Use `doctor` for effective values and sources. These CLI preferences are separate
 from resource-level model defaults managed by `azd ai cu defaults`.
@@ -954,10 +1012,12 @@ and structured result fields never contain added color escapes.
 This branch installs as `azure.ai.content-understanding-pr` and runs as
 `azd ai cu-pr`. It can coexist with `azure.ai.content-understanding` (`azd ai cu`)
 in the same azd configuration. Installing or uninstalling either does not
-replace the other. Viewer field order and CU user defaults are separate by
-build. Save the private defaults with `azd ai cu-pr config set`; they are not
-copied or inherited from `cu`. Process and project environment variables
-still override user defaults in either build. Substitute `cu-pr` for `cu`
+replace the other. Viewer field order and stored CU user defaults are separate
+by build. `cu-pr` reads missing endpoint, analyzer, and API version defaults
+from `cu` without copying them or reading credentials. Save a private override
+with `azd ai cu-pr config set` to take precedence over an inherited value.
+Process and project environment variables still override user defaults in
+either build. Substitute `cu-pr` for `cu`
 in this guide's command examples when using the private build.
 
 From the azure-dev repository root in PowerShell, with the Go version in

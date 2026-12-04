@@ -166,19 +166,23 @@ func (s *Session) show(
 	if s.sourceType != "" {
 		data.Source = new("./source/" + url.PathEscape(s.sourceInfo.Name()))
 	} else if strings.EqualFold(filepath.Ext(s.sourceInfo.Name()), ".zip") {
-		previews, err := newZIPPreviews(s.source, s.sourceInfo.Size(), response)
+		previews, err := newZIPPreviews(ctx, s.source, s.sourceInfo.Size(), response)
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		if err != nil {
 			data.Warnings = append(data.Warnings,
 				"The ZIP member index is invalid or exceeds preview limits. Analysis results are still available.")
-		} else if previews != nil {
+		} else if previews == nil {
+			data.Warnings = append(data.Warnings,
+				"No supported ZIP member can be previewed. Analysis results are still available.")
+		} else {
 			s.zip = previews
 			data.ContentSources = previews.urls
-		} else {
-			data.Warnings = append(data.Warnings,
-				"No supported member of the outer ZIP can be previewed. Analysis results are still available.")
-		}
-		if err := ctx.Err(); err != nil {
-			return err
+			if previews.nestedUnavailable {
+				data.Warnings = append(data.Warnings,
+					"Some nested ZIP archives could not be indexed for preview. Analysis results are still available.")
+			}
 		}
 	}
 	s.fieldOrders = fieldOrders

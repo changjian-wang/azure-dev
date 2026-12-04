@@ -48,6 +48,7 @@ func diagnostics(values []wireDiagnostic, redact bool) []Diagnostic {
 }
 
 type wireUsage struct {
+	AnalysisReused                  *bool            `json:"analysisReused"`
 	DocumentPagesMinimal            *int64           `json:"documentPagesMinimal"`
 	DocumentPagesBasic              *int64           `json:"documentPagesBasic"`
 	DocumentPagesStandard           *int64           `json:"documentPagesStandard"`
@@ -66,6 +67,7 @@ func (w *wireUsage) domain() *Usage {
 		return nil
 	}
 	return &Usage{
+		AnalysisReused:       w.AnalysisReused,
 		DocumentPagesMinimal: w.DocumentPagesMinimal, DocumentPagesBasic: w.DocumentPagesBasic,
 		DocumentPagesStandard: w.DocumentPagesStandard, DocumentPagesMinimalInline: w.DocumentPagesMinimalInline,
 		DocumentPagesBasicInline: w.DocumentPagesBasicInline, DocumentPagesStandardInline: w.DocumentPagesStandardInline,

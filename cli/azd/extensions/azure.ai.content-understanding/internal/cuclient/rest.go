@@ -240,6 +240,10 @@ func (c *RESTTransport) Analyze(ctx context.Context, request AnalyzeRequest) (An
 	if err != nil {
 		return AnalyzeResponse{}, err
 	}
+	submissionCtx := ctx
+	if request.Reuse {
+		submissionCtx = policy.WithHTTPHeader(ctx, http.Header{"X-Ms-Analysis-Reuse": {"true"}})
+	}
 	var value restclient.AnalyzeResponse
 	if request.Input.Body != nil {
 		body := streaming.NopCloser(request.Input.Body)
@@ -247,7 +251,7 @@ func (c *RESTTransport) Analyze(ctx context.Context, request AnalyzeRequest) (An
 			value, err = c.client.AnalyzeBinaryInline(ctx, request.AnalyzerID, body, contentType)
 		} else {
 			var poller *runtime.Poller[restclient.AnalyzeResponse]
-			poller, err = c.client.BeginAnalyzeBinary(ctx, request.AnalyzerID, body, contentType)
+			poller, err = c.client.BeginAnalyzeBinary(submissionCtx, request.AnalyzerID, body, contentType)
 			if err == nil {
 				value, err = poller.PollUntilDone(ctx, &runtime.PollUntilDoneOptions{Frequency: c.pollInterval})
 			}
@@ -260,7 +264,7 @@ func (c *RESTTransport) Analyze(ctx context.Context, request AnalyzeRequest) (An
 			value, err = c.client.AnalyzeInline(ctx, request.AnalyzerID, input)
 		} else {
 			var poller *runtime.Poller[restclient.AnalyzeResponse]
-			poller, err = c.client.BeginAnalyze(ctx, request.AnalyzerID, input)
+			poller, err = c.client.BeginAnalyze(submissionCtx, request.AnalyzerID, input)
 			if err == nil {
 				value, err = poller.PollUntilDone(ctx, &runtime.PollUntilDoneOptions{Frequency: c.pollInterval})
 			}

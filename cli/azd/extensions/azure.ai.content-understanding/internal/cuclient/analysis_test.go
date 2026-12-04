@@ -152,6 +152,33 @@ func assertAnalysisResult(t *testing.T, result AnalyzeResponse, version string, 
 	}
 }
 
+func TestAnalysisReuseSubmissionAndResponse(t *testing.T) {
+	const version = "2027-01-01"
+	for _, binary := range []bool{false, true} {
+		for _, reused := range []bool{false, true} {
+			t.Run(fmt.Sprintf("binary=%t/reused=%t", binary, reused), func(t *testing.T) {
+				request, submit, _ := analysisSubmission(AnalysisModeAsync, binary)
+				request.Reuse = true
+				submit.reuse = "true"
+				terminal := fmt.Sprintf(
+					`{"id":"op1","status":"Succeeded","result":{"contents":[]},"usage":{"analysisReused":%t}}`, reused)
+				client := newWireClient(t, version, submit,
+					wireStep{method: http.MethodGet, path: "/analyzerResults/op1", response: terminal})
+				got, err := client.Analyze(t.Context(), request)
+				require.NoError(t, err)
+				require.NotNil(t, got.Usage)
+				require.NotNil(t, got.Usage.AnalysisReused)
+				assert.Equal(t, reused, *got.Usage.AnalysisReused)
+				assert.Equal(t, terminal, string(got.JSON))
+			})
+		}
+	}
+	request, _, _ := analysisSubmission(AnalysisModeInline, true)
+	request.Reuse = true
+	_, err := newWireClient(t, PreviewAPIVersion).Analyze(t.Context(), request)
+	require.ErrorContains(t, err, "not supported for inline analysis")
+}
+
 func TestAnalysisSubmissionWireMatrix(t *testing.T) {
 	for _, version := range []string{DefaultAPIVersion, PreviewAPIVersion} {
 		for _, mode := range []AnalysisMode{AnalysisModeAsync, AnalysisModeInline} {

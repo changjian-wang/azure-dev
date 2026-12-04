@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 
 	"azure.ai.content-understanding/internal/analysis"
@@ -30,6 +31,7 @@ type analyzeOptions struct {
 	pattern     string
 	concurrency int
 	inline      bool
+	reuse       bool
 	usage       bool
 	dryRun      bool
 	yes         bool
@@ -50,6 +52,8 @@ func newAnalyzeCommand(
 			"Use --pretty=false for original content. Do not specify --pretty when saving results.\n" +
 			"--llm-input is removed: use --output markdown or json. --output none is no longer supported.\n" +
 			"Use --output json for complete JSON, or --dry-run to inspect the plan without service calls.\n" +
+			"Use --reuse to request best-effort service-side reuse with async analysis. " +
+			"Use --usage to also show billed usage, excluding confirmed reused results.\n" +
 			"Use --view for one local file supported by the selected analysis API and analyzer, including ZIP. " +
 			"The browser uses the complete response, independently of output format. " +
 			"Formats without a preview still show analysis results. For PDFs, an adjacent <PDF>.labels.json is loaded automatically. " +
@@ -82,7 +86,7 @@ func newAnalyzeCommand(
     Analyze and view a local file; compare an adjacent invoice.pdf.labels.json when present.
 
   azd ai cu analyze my-files.zip --view
-    Analyze one ZIP and select supported members of the outer archive to preview them.
+    Analyze one ZIP and preview supported outer members or PDFs in one nested ZIP.
 
   azd ai cu analyze invoice.pdf --analyzer prebuilt-invoice --view \
     --output json --output-file invoice.pdf.result.json --on-existing skip
@@ -104,6 +108,7 @@ func newAnalyzeCommand(
 	flags.StringVar(&options.service.APIVersion, "api-version", "",
 		"CU API version (default: resolved setting or 2025-11-01)")
 	flags.BoolVarP(&options.inline, "inline", "i", false, "Use preview inline analysis; never falls back to async")
+	flags.BoolVar(&options.reuse, "reuse", false, "Request best-effort service-side reuse of previous analysis (async only)")
 	flags.BoolVar(&options.usage, "usage", false,
 		"Include usage in Markdown front matter, JSON output, summaries, and reports")
 	flags.BoolVarP(&options.pretty, "pretty", "p", true,
@@ -160,6 +165,10 @@ func runAnalyzeCommand(
 		return commandError(exterrors.CodeConflictingArguments,
 			"--view cannot be combined with --dry-run because no analysis result is produced.",
 			"Omit --view when planning, or omit --dry-run to analyze and view.")
+	}
+	if options.inline && options.reuse {
+		return commandError(exterrors.CodeConflictingArguments,
+			"--reuse cannot be combined with --inline.", "Remove --inline to request reuse with async analysis.")
 	}
 	if options.concurrency < 1 || options.concurrency > 32 {
 		return commandError("invalid_concurrency", "--concurrency must be between 1 and 32.", "Use -j 1 through -j 32.")
@@ -271,9 +280,12 @@ func runAnalyzeCommand(
 		func(ctx context.Context, progress func(int, analysis.Input, bool) error) (analysis.Execution, error) {
 			return analysis.Execute(ctx, session.client, plan, analysis.RunOptions{
 				Analyzer: session.analyzer, Mode: mode, Concurrency: options.concurrency, Usage: options.usage,
-				Progress: progress, CaptureResponse: options.view,
+				Reuse: options.reuse, Progress: progress, CaptureResponse: options.view,
 			})
 		})
+	if options.reuse {
+		err = errors.Join(err, writeAnalyzeReuse(cmd.ErrOrStderr(), inputs, execution))
+	}
 	if err != nil {
 		return err
 	}
@@ -290,6 +302,27 @@ func runAnalyzeCommand(
 			}
 		}
 		return err
+	}
+	return nil
+}
+
+func writeAnalyzeReuse(writer io.Writer, inputs []analysis.Input, result analysis.Execution) error {
+	for index, record := range result.Records {
+		if record.Reuse == "" {
+			continue
+		}
+		if _, err := fmt.Fprintf(writer, "Input %d (%s): %s\n", index+1, analysisTarget(inputs[index]), record.Reuse); err != nil {
+			return fmt.Errorf("write analysis reuse status: %w", err)
+		}
+	}
+	if result.BilledUsage != nil {
+		usage, err := json.Marshal(result.BilledUsage)
+		if err != nil {
+			return fmt.Errorf("encode billed analysis usage: %w", err)
+		}
+		if _, err := fmt.Fprintf(writer, "Billed usage: %s\n", usage); err != nil {
+			return fmt.Errorf("write billed analysis usage: %w", err)
+		}
 	}
 	return nil
 }

@@ -22,6 +22,10 @@ func newConfigCommand(extCtx *azdext.ExtensionContext) *cobra.Command {
 			"Supported names: CU_ENDPOINT, CU_DEFAULT_ANALYZER, CU_API_VERSION (case-sensitive).\n" +
 			"These commands show stored user defaults, not effective settings; use doctor for effective values and sources.",
 	}
+	if extensionidentity.Name == "cu-pr" {
+		group.Long += "\nMissing defaults are inherited from the public cu configuration. " +
+			"Set and unset only change cu-pr defaults."
+	}
 	for _, spec := range []struct {
 		name, use, short, example string
 		args                      cobra.PositionalArgs
@@ -80,13 +84,13 @@ func newConfigCommand(extCtx *azdext.ExtensionContext) *cobra.Command {
 				})
 				return err
 			default:
-				settings, err := config.ReadUserDefaults(ctx, client)
-				if err != nil {
-					return err
-				}
 				names := config.SettingNames
 				if spec.name == "get" {
 					names = args[:1]
+				}
+				settings, err := config.ReadUserDefaults(ctx, client, names)
+				if err != nil {
+					return err
 				}
 				result := make(map[string]string)
 				for _, name := range names {

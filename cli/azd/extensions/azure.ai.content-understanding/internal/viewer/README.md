@@ -32,10 +32,10 @@ The page-relative session JSON contains `source` (a same-session source URL or
 viewing, `result` (the original CU JSON, including unknown fields and exact
 numbers). If `source` is `null`, `result` is required and the original source
 is not served. For ZIP files, `contentSources` may map exact returned paths to
-session-relative `archive-source/` routes. The host reads only eligible members
-of the outer ZIP on demand, with bounds on archive size, index reads, file count,
-and expanded member size. It validates the member bytes before serving them,
-does not recurse into nested ZIPs and does not create extracted files. When the
+session-relative `archive-source/` routes. The host indexes the outer ZIP and
+only nested ZIPs referenced by eligible PDF paths, under bounded byte and entry
+budgets. It opens at most one nested level, reads file members on demand, validates
+their bytes before serving them and does not create extracted files. When the
 standalone source is a PDF, `Prepare` safely checks for
 the adjacent `<PDF>.labels.json` and includes valid labels in the same analysis
 session. Missing labels are ignored; unreadable or invalid labels populate

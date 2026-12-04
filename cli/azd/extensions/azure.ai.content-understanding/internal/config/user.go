@@ -15,7 +15,9 @@ import (
 	"github.com/azure/azure-dev/cli/azd/pkg/azdext"
 )
 
-// UserConfigPath keeps private defaults separate while retaining the public CU namespace.
+const publicUserConfigPath = "extensions.ai-content-understanding"
+
+// UserConfigPath is the namespace this build writes, even when it inherits defaults.
 func UserConfigPath() string {
 	return "extensions." + strings.ReplaceAll(strings.TrimPrefix(extensionidentity.ID(), "azure."), ".", "-")
 }
@@ -54,30 +56,59 @@ func ValidateSetting(name, value string) error {
 	}
 }
 
-// ReadUserDefaults reads the CU namespace without requiring project or authentication context.
-func ReadUserDefaults(ctx context.Context, client *azdext.AzdClient) (map[string]json.RawMessage, error) {
+// ReadUserDefaults reads stored defaults and fills missing requested CU settings from the public build in cu-pr.
+func ReadUserDefaults(
+	ctx context.Context, client *azdext.AzdClient, names []string,
+) (map[string]json.RawMessage, error) {
 	path := UserConfigPath()
-	response, err := client.UserConfig().Get(ctx, &azdext.GetUserConfigRequest{Path: path})
+	store := client.UserConfig()
+	response, err := readUserConfig(ctx, store, path)
 	if err != nil {
-		return nil, exterrors.FromError(err)
+		return nil, err
 	}
-	if response == nil {
-		return nil, invalid("invalid_user_config", "The azd host returned no user configuration response.")
-	}
-	if !response.GetFound() {
-		return map[string]json.RawMessage{}, nil
-	}
-	var settings map[string]json.RawMessage
-	if err := json.Unmarshal(response.GetValue(), &settings); err != nil || settings == nil {
-		return nil, invalid("invalid_user_config",
-			"azd user configuration "+path+" must be a JSON object.")
+	settings := make(map[string]json.RawMessage)
+	if response.GetFound() {
+		if err := json.Unmarshal(response.GetValue(), &settings); err != nil || settings == nil {
+			return nil, invalid("invalid_user_config", "azd user configuration "+path+" must be a JSON object.")
+		}
 	}
 	for name := range settings {
 		if isAPIKeySetting(name) {
 			return nil, persistedKey()
 		}
 	}
+	if extensionidentity.Name != "cu-pr" {
+		return settings, nil
+	}
+	for _, name := range names {
+		if _, found := settings[name]; found {
+			continue
+		}
+		if err := ValidateSettingName(name); err != nil {
+			return nil, err
+		}
+		inherited, err := readUserConfig(ctx, store, publicUserConfigPath+"."+name)
+		if err != nil {
+			return nil, err
+		}
+		if inherited.GetFound() {
+			settings[name] = inherited.GetValue()
+		}
+	}
 	return settings, nil
+}
+
+func readUserConfig(
+	ctx context.Context, store azdext.UserConfigServiceClient, path string,
+) (*azdext.GetUserConfigResponse, error) {
+	response, err := store.Get(ctx, &azdext.GetUserConfigRequest{Path: path})
+	if err != nil {
+		return nil, exterrors.FromError(err)
+	}
+	if response == nil {
+		return nil, invalid("invalid_user_config", "The azd host returned no user configuration response.")
+	}
+	return response, nil
 }
 
 // UserSetting validates a stored value only when the caller selects it.

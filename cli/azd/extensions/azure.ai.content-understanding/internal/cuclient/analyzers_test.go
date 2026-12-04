@@ -33,6 +33,7 @@ type wireStep struct {
 	path        string
 	query       url.Values
 	contentType string
+	reuse       string
 	body        string
 	binary      []byte
 	status      int
@@ -58,6 +59,7 @@ func newWireClient(t *testing.T, version string, steps ...wireStep) Client {
 			maps.Copy(query, step.query)
 			assert.Equal(t, query, request.URL.Query())
 			assert.Equal(t, step.contentType, request.Header.Get("Content-Type"))
+			assert.Equal(t, step.reuse, request.Header.Get("X-Ms-Analysis-Reuse"))
 			assert.Equal(t, "application/json", request.Header.Get("Accept"))
 			assert.NotEmpty(t, request.Header.Get("Authorization"))
 			assert.Empty(t, request.Header.Get("If-Match"), "CU does not advertise conditional requests")

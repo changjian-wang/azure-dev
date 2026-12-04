@@ -178,7 +178,9 @@ func TestInstalledHostOffline(t *testing.T) {
 	if extensionidentity.Name == "cu-pr" {
 		configPath += "-pr"
 		run(true, "config", "set", publicConfigPath+".CU_ENDPOINT", "https://public-resource.services.ai.azure.com")
-		require.JSONEq(t, `{}`, string(runCU(true, "config", "list", "-o", "json")))
+		run(true, "config", "set", publicConfigPath+".CU_API_VERSION", "2027-01-01")
+		require.JSONEq(t, `{"CU_ENDPOINT":"https://public-resource.services.ai.azure.com","CU_API_VERSION":"2027-01-01"}`,
+			string(runCU(true, "config", "list", "-o", "json")))
 	}
 	runCU(true, "config", "set", "CU_ENDPOINT", "https://resource.services.ai.azure.com")
 	var userDefaults map[string]string
@@ -197,10 +199,13 @@ func TestInstalledHostOffline(t *testing.T) {
 	require.NoError(t, json.Unmarshal(runCU(true, "config", "list", "-o", "json"), &unchanged))
 	require.Equal(t, userDefaults, unchanged)
 	runCU(true, "config", "unset", "CU_ENDPOINT")
-	runCU(false, "config", "get", "CU_ENDPOINT")
 	if configPath != publicConfigPath {
 		require.JSONEq(t, `{"CU_ENDPOINT":"https://public-resource.services.ai.azure.com"}`,
+			string(runCU(true, "config", "get", "CU_ENDPOINT")))
+		require.JSONEq(t, `{"CU_ENDPOINT":"https://public-resource.services.ai.azure.com","CU_API_VERSION":"2027-01-01"}`,
 			string(run(true, "config", "get", publicConfigPath)))
+	} else {
+		runCU(false, "config", "get", "CU_ENDPOINT")
 	}
 
 	schema := filepath.Join(work, "schema with spaces.json")

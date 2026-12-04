@@ -84,7 +84,7 @@ func Load(
 			}
 		}
 	}
-	user, err := ReadUserDefaults(ctx, client)
+	user, err := ReadUserDefaults(ctx, client, SettingNames)
 	if err != nil {
 		return Resolved{}, err
 	}

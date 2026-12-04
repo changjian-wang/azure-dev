@@ -22,6 +22,7 @@ type Diagnostic struct {
 }
 
 type Usage struct {
+	AnalysisReused                  *bool            `json:"analysisReused,omitempty"`
 	DocumentPagesMinimal            *int64           `json:"documentPagesMinimal,omitempty"`
 	DocumentPagesBasic              *int64           `json:"documentPagesBasic,omitempty"`
 	DocumentPagesStandard           *int64           `json:"documentPagesStandard,omitempty"`
@@ -106,6 +107,7 @@ type AnalyzeRequest struct {
 	AnalyzerID string
 	Input      Input
 	Mode       AnalysisMode
+	Reuse      bool
 }
 
 type Content struct {
@@ -198,6 +200,9 @@ func (r AnalyzeRequest) Validate() error {
 	}
 	if r.Mode != AnalysisModeAsync && r.Mode != AnalysisModeInline {
 		return validationError("invalid_analysis_mode", "Select async or inline analysis explicitly.")
+	}
+	if r.Reuse && r.Mode == AnalysisModeInline {
+		return validationError("inline_reuse_unsupported", "Analysis reuse is not supported for inline analysis.")
 	}
 	if (r.Input.URL == "") == (r.Input.Body == nil) {
 		return validationError("invalid_analysis_input", "Specify exactly one input URL or binary reader.")

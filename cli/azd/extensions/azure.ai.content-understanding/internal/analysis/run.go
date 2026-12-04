@@ -24,6 +24,7 @@ type RunOptions struct {
 	Mode            cuclient.AnalysisMode
 	Concurrency     int
 	Usage           bool
+	Reuse           bool
 	CaptureResponse bool
 	// Progress can be called concurrently; implementations must serialize their output.
 	Progress func(index int, input Input, active bool) error
@@ -35,20 +36,23 @@ type Record struct {
 	Analyzer string          `json:"analyzerId,omitempty"`
 	Output   *string         `json:"output"`
 	Usage    json.RawMessage `json:"usage,omitempty"`
+	Reuse    string          `json:"reuse,omitempty"`
 	Reason   string          `json:"reason,omitempty"`
 	Error    string          `json:"error,omitempty"`
 }
 
 type Execution struct {
-	Records  []Record
-	Stream   any
-	Response json.RawMessage
+	Records     []Record
+	Stream      any
+	Response    json.RawMessage
+	BilledUsage *cuclient.Usage
 }
 
 type outcome struct {
 	index    int
 	payload  any
 	usage    json.RawMessage
+	counters *cuclient.Usage
 	response json.RawMessage
 	err      error
 }
@@ -59,6 +63,7 @@ type reportRecord struct {
 	Analyzer string          `json:"analyzer,omitempty"`
 	Output   *string         `json:"output"`
 	Usage    json.RawMessage `json:"usage,omitempty"`
+	Reuse    string          `json:"reuse,omitempty"`
 	Reason   string          `json:"reason,omitempty"`
 	Error    string          `json:"error,omitempty"`
 }
@@ -71,11 +76,12 @@ type reportCounts struct {
 }
 
 type report struct {
-	Schema   string         `json:"schema"`
-	Analyzer string         `json:"analyzer"`
-	View     string         `json:"result_view"`
-	Counts   reportCounts   `json:"counts"`
-	Results  []reportRecord `json:"results"`
+	Schema      string          `json:"schema"`
+	Analyzer    string          `json:"analyzer"`
+	View        string          `json:"result_view"`
+	Counts      reportCounts    `json:"counts"`
+	Results     []reportRecord  `json:"results"`
+	BilledUsage *cuclient.Usage `json:"billed_usage,omitempty"`
 }
 
 func Execute(ctx context.Context, client cuclient.Client, plan Plan, options RunOptions) (Execution, error) {
@@ -97,7 +103,14 @@ func Execute(ctx context.Context, client cuclient.Client, plan Plan, options Run
 	if options.Mode != cuclient.AnalysisModeAsync && options.Mode != cuclient.AnalysisModeInline {
 		return Execution{}, invalid("invalid_analysis_mode", "Select async or inline analysis.")
 	}
+	if options.Reuse && options.Mode == cuclient.AnalysisModeInline {
+		return Execution{}, invalid("inline_reuse_unsupported", "Analysis reuse is not supported for inline analysis.")
+	}
 	result := Execution{Records: make([]Record, len(plan.Outputs))}
+	var counters []*cuclient.Usage
+	if options.Reuse && options.Usage {
+		counters = make([]*cuclient.Usage, len(plan.Outputs))
+	}
 	inputs := make([]Input, len(plan.Outputs))
 	var jobs []int
 	for index, output := range plan.Outputs {
@@ -117,8 +130,16 @@ func Execute(ctx context.Context, client cuclient.Client, plan Plan, options Run
 	defer cancel()
 	completed := analyzeInputs(workCtx, client, inputs, jobs, plan.LLMInput, options)
 	var publishErr error
+	completedAnalysis := false
 	for item := range completed {
 		record := &result.Records[item.index]
+		if options.Reuse && len(item.usage) != 0 {
+			completedAnalysis = true
+			record.Reuse = reuseStatus(item.counters)
+			if counters != nil {
+				counters[item.index] = item.counters
+			}
+		}
 		if item.err != nil {
 			record.Error = safeDiagnostic(item.err)
 			continue
@@ -154,6 +175,11 @@ func Execute(ctx context.Context, client cuclient.Client, plan Plan, options Run
 		}
 	}
 	summary := makeReport(options.Analyzer, plan.LLMInput, result.Records)
+	var totalsErr error
+	if counters != nil && completedAnalysis {
+		result.BilledUsage, totalsErr = sumBilledUsage(counters)
+		summary.BilledUsage = result.BilledUsage
+	}
 	if plan.Report != "" {
 		if err := savePayload(plan.Report, summary, false); err != nil {
 			return result, &cuclient.Error{
@@ -170,6 +196,9 @@ func Execute(ctx context.Context, client cuclient.Client, plan Plan, options Run
 			Kind: cuclient.ErrorService, Code: "result_write_failed",
 			Message: "An analysis result could not be saved; pending analyses were stopped.", Cause: publishErr,
 		}
+	}
+	if totalsErr != nil {
+		return result, totalsErr
 	}
 	if summary.Counts.Failed != 0 {
 		var message strings.Builder
@@ -224,12 +253,13 @@ func analyzeInputs(
 					return
 				}
 				index := jobs[position]
-				payload, usage, response, err := analyzeWithProgress(ctx, client, inputs[index], index, llm, options)
+				item := analyzeWithProgress(ctx, client, inputs[index], index, llm, options)
+				item.index = index
 				if !options.CaptureResponse {
-					response = nil
+					item.response = nil
 				}
 				// Drain all started jobs before closing the service session, including on cancellation.
-				completed <- outcome{index: index, payload: payload, usage: usage, response: response, err: err}
+				completed <- item
 			}
 		})
 	}
@@ -242,34 +272,34 @@ func analyzeInputs(
 
 func analyzeWithProgress(
 	ctx context.Context, client cuclient.Client, input Input, index int, llm bool, options RunOptions,
-) (any, json.RawMessage, json.RawMessage, error) {
+) outcome {
 	if options.Progress != nil {
 		if err := options.Progress(index, input, true); err != nil {
-			return nil, nil, nil, err
+			return outcome{err: err}
 		}
 	}
-	payload, usage, response, err := analyzeOne(ctx, client, input, llm, options)
+	item := analyzeOne(ctx, client, input, llm, options)
 	if options.Progress != nil {
-		err = errors.Join(err, options.Progress(index, input, false))
+		item.err = errors.Join(item.err, options.Progress(index, input, false))
 	}
-	return payload, usage, response, err
+	return item
 }
 
 func analyzeOne(
 	ctx context.Context, client cuclient.Client, input Input, llm bool, options RunOptions,
-) (any, json.RawMessage, json.RawMessage, error) {
+) outcome {
 	request := cuclient.AnalyzeRequest{
-		AnalyzerID: options.Analyzer, Mode: options.Mode, Input: cuclient.Input{URL: input.URL},
+		AnalyzerID: options.Analyzer, Mode: options.Mode, Reuse: options.Reuse, Input: cuclient.Input{URL: input.URL},
 	}
 	var file *os.File
 	if err := ctx.Err(); err != nil {
-		return nil, nil, nil, err
+		return outcome{err: err}
 	}
 	if input.Path != "" {
 		var err error
 		file, err = input.Open()
 		if err != nil {
-			return nil, nil, nil, err
+			return outcome{err: err}
 		}
 		request.Input.Body, request.Input.ContentType = file, "application/octet-stream"
 	}
@@ -282,32 +312,32 @@ func analyzeOne(
 		err = errors.Join(err, file.Close())
 	}
 	if err != nil {
-		return nil, nil, nil, err
+		return outcome{err: err}
 	}
 	var envelope map[string]json.RawMessage
 	if err := json.Unmarshal(response.JSON, &envelope); err != nil || envelope == nil {
-		return nil, nil, nil, invalidAnalysisResponse()
+		return outcome{err: invalidAnalysisResponse()}
 	}
 	if nested := bytes.TrimSpace(envelope["result"]); len(nested) == 0 || nested[0] != '{' {
-		return nil, nil, nil, invalidAnalysisResponse()
+		return outcome{err: invalidAnalysisResponse()}
 	}
 	usage := envelope["usage"]
 	if len(usage) == 0 {
 		var err error
 		usage, err = json.Marshal(response.Usage)
 		if err != nil {
-			return nil, nil, nil, err
+			return outcome{err: err}
 		}
 	}
+	item := outcome{payload: response.JSON, usage: usage, response: response.JSON, counters: response.Usage}
 	if llm {
 		var requestedUsage json.RawMessage
 		if options.Usage {
 			requestedUsage = usage
 		}
-		text, err := renderLLM(envelope["result"], requestedUsage)
-		return text, usage, response.JSON, err
+		item.payload, item.err = renderLLM(envelope["result"], requestedUsage)
 	}
-	return response.JSON, usage, response.JSON, nil
+	return item
 }
 
 func invalidAnalysisResponse() error {

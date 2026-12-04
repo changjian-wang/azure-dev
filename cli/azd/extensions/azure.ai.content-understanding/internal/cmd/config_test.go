@@ -15,6 +15,7 @@ import (
 
 	"azure.ai.content-understanding/internal/config"
 	"azure.ai.content-understanding/internal/cuclient"
+	"azure.ai.content-understanding/internal/extensionidentity"
 
 	"github.com/azure/azure-dev/cli/azd/pkg/azdext"
 	"github.com/spf13/cobra"
@@ -29,6 +30,7 @@ type userConfigServer struct {
 	azdext.UnimplementedUserConfigServiceServer
 	mu       sync.Mutex
 	settings map[string]json.RawMessage
+	public   map[string]json.RawMessage
 	requests []string
 	err      error
 }
@@ -43,6 +45,13 @@ func (s *userConfigServer) Get(
 		return nil, s.err
 	}
 	if request.Path != config.UserConfigPath() {
+		if name, ok := strings.CutPrefix(request.Path, "extensions.ai-content-understanding."); ok {
+			if err := config.ValidateSettingName(name); err != nil {
+				return nil, status.Error(codes.InvalidArgument, "unexpected public configuration key")
+			}
+			value, found := s.public[name]
+			return &azdext.GetUserConfigResponse{Found: found, Value: value}, nil
+		}
 		return nil, status.Error(codes.InvalidArgument, "unexpected configuration namespace")
 	}
 	if s.settings == nil {
@@ -156,6 +165,46 @@ func TestCUConfigUsesAzdUserStoreWithoutProjectOrAuthentication(t *testing.T) {
 	require.NoError(t, err)
 	_, _, err = executeRoot(t, "config", "get", "CU_ENDPOINT")
 	require.ErrorContains(t, err, "not set")
+}
+
+func TestCUConfigPreviewReadsPublicDefaultsAndWritesOnlyItsOwnNamespace(t *testing.T) {
+	if extensionidentity.Name != "cu-pr" {
+		t.Skip("public build does not inherit defaults")
+	}
+	user := &userConfigServer{
+		public: map[string]json.RawMessage{
+			"CU_API_VERSION":      json.RawMessage(`"2027-01-01"`),
+			"CU_ENDPOINT":         json.RawMessage(`"https://public.services.ai.azure.com"`),
+			"CU_DEFAULT_ANALYZER": json.RawMessage(`"prebuilt-invoice"`),
+			"CU_API_KEY":          json.RawMessage(`"private-api-key"`),
+		},
+	}
+	startUserConfigHost(t, user)
+	for _, step := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"list"}, `{"CU_API_VERSION":"2027-01-01","CU_ENDPOINT":"https://public.services.ai.azure.com",` +
+			`"CU_DEFAULT_ANALYZER":"prebuilt-invoice"}`},
+		{[]string{"get", "CU_API_VERSION"}, `{"CU_API_VERSION":"2027-01-01"}`},
+		{[]string{"set", "CU_API_VERSION", "2025-11-01"}, `{"CU_API_VERSION":"2025-11-01"}`},
+		{[]string{"get", "CU_API_VERSION"}, `{"CU_API_VERSION":"2025-11-01"}`},
+		{[]string{"unset", "CU_API_VERSION"}, ""},
+		{[]string{"get", "CU_API_VERSION"}, `{"CU_API_VERSION":"2027-01-01"}`},
+	} {
+		stdout, stderr, err := executeRoot(t, append([]string{"config"}, step.args...)...)
+		require.NoError(t, err)
+		assert.Empty(t, stderr)
+		if step.want == "" {
+			assert.Empty(t, stdout)
+		} else {
+			assert.JSONEq(t, step.want, stdout)
+		}
+	}
+	user.mu.Lock()
+	defer user.mu.Unlock()
+	assert.Empty(t, user.settings, "listing and getting inherited values must not copy them into the preview namespace")
+	assert.Equal(t, json.RawMessage(`"2027-01-01"`), user.public["CU_API_VERSION"])
 }
 
 func TestCUConfigValidatesBeforeHostAccess(t *testing.T) {

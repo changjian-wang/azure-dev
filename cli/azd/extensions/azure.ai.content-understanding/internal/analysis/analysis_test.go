@@ -605,10 +605,10 @@ func TestExecutionValidationAndPreview(t *testing.T) {
 	require.ErrorIs(t, err, context.Canceled)
 	require.Error(t, savePayload(filepath.Join(testutil.TempDir(t), "out"), make(chan int), false))
 	inputs[0].Path += ".missing"
-	_, _, _, err = analyzeOne(t.Context(), successfulClient(), inputs[0], false, runOptions())
-	requireCode(t, err, "input_read_failed")
-	_, _, _, err = analyzeOne(ctx, successfulClient(), inputs[0], false, runOptions())
-	require.ErrorIs(t, err, context.Canceled)
+	got := analyzeOne(t.Context(), successfulClient(), inputs[0], false, runOptions())
+	requireCode(t, got.err, "input_read_failed")
+	got = analyzeOne(ctx, successfulClient(), inputs[0], false, runOptions())
+	require.ErrorIs(t, got.err, context.Canceled)
 }
 
 func TestDiscoverySpecialPathsAndInvalidGlob(t *testing.T) {

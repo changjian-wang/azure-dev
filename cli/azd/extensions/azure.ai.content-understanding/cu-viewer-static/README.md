@@ -8,11 +8,14 @@ not served to the browser.
 ## Current source
 
 - Repository: cu-viewer.
-- Source commit: `7273d4561afeb046062480643473fa6d70a64af5` on `feature/cu-analyze-view`.
+- Source commit: `55938fdfde8854eafedb6aa8bb7d3e6a4bb31212` on `feature/cu-analyze-view`.
 - Included changes: The Viewer reads `2027-01-01` document results without dropping support for earlier versions.
   The `contents` button opens a keyboard-accessible file tree with names, icons, and original zero-based indices. Folder groups are not selectable; the active or hovered entry's full path appears below the tree.
-  A session with `source: null` shows the full result without requesting the input file. For ZIP sessions it loads only the preview URL matching the selected content path, when present.
-  Result JSON locates descendant source groups and section/style spans within the selected content. Selections paint the current page and persist during manual paging. A pinned span shows the next highlighted page below the PDF when the current page has a highlight and a later source page also matches.
+  When the selected content has no source preview, its Markdown appears on the left below `Source preview unavailable`, without the source toolbar or a duplicate Markdown tab. For ZIP sessions the Viewer loads only the preview URL matching the selected content path, when present.
+  Markdown retains safe table captions and wraps ordinary tables to the pane width. Tables that do not fit remain horizontally scrollable.
+  Result JSON locates descendant source groups and section/style spans within the selected content. Their locators keep the current page when it has a match, or jump to the first previewable page with highlights. A locator scrolls an offscreen match into view without changing zoom or moving a visible match. Selections persist during manual paging. For a pinned span, `Continues on page N` stays at the lower right of the PDF viewport through zoom and pan. It jumps to the next highlighted page without clearing the selection.
+  The `sections` and `styles` array locators highlight matching words once and draw an independent padded dashed frame per entry on the displayed page. Individual span locators remain available.
+  Dragging either native PDF scrollbar does not clear a pinned location. Activate the selected locator again to clear its highlight without moving the PDF.
   Result previews single `span` objects as well as `spans` arrays and entries throughout each content.
   Selecting a field in Fields and switching to Result reveals its original JSON node. Result and View Full Text can jump directly to a match number. Result source regions use filled highlights. Hovering can temporarily scroll to an offscreen source or preview another page; clicking pins the location.
   Field Name whitespace in the label and comparison views previews the same source as the field name; value columns still preview their own sources.
@@ -20,15 +23,15 @@ not served to the browser.
   Result and full-text search show the count between the arrows; the full-text arrows do not select the body.
 - Frontend package version: `0.0.0` (local preview source, not a published npm dependency).
 - Build command: `npm run build:viewer`, using Node.js 22.23.5 and the unchanged npm lockfile.
-- Imported on: 2026-12-03.
+- Imported on: 2026-12-04.
 - Payload: 229 plain files, including the root licenses.
-- Payload index SHA-256: `dee802deff9111aa778f439e92ac303a6b011beb2acd5bc22f2d0905f35f9379`.
+- Payload index SHA-256: `a7bd1a19988a1838fffa67dce78c0c9d0e89007ddd122d0444b6d0f03aaf9e7a`.
 - Index format: UTF-8 entries sorted by relative POSIX path, each containing the path, NUL, lowercase file SHA-256 and LF. Only served payload files are included, not this README or Go source.
 
 This local preview includes the header-free shell, pointer-transparent temporary
 field/source previews, shared typography/colors, independent object expansion and the optional
-azd field-order bridge. Fieldless results default to nonempty Markdown without
-an empty Fields tab. Object previews show their value summary and the union
+azd field-order bridge. With a source preview, fieldless results default to
+nonempty Markdown without an empty Fields tab. Object previews show their value summary and the union
 bounds of current-page descendant sources. Preview field names use regular
 weight, Legend switches use compact visuals with unchanged hit areas, and
 Fields Settings has a Confidence switch plus full-width highlighted actions
