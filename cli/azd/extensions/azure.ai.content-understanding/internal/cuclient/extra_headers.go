@@ -103,7 +103,7 @@ func (h ExtraHeaders) Notice(writer io.Writer) func() error {
 		var line strings.Builder
 		line.WriteString("CU extra headers:")
 		for _, name := range slices.Sorted(maps.Keys(h.values)) {
-			fmt.Fprintf(&line, " %s=%q", name, h.values[name])
+			fmt.Fprintf(&line, " %s=%q", strings.ToLower(name), h.values[name])
 		}
 		if _, err := fmt.Fprintln(writer, line.String()); err != nil {
 			return &Error{

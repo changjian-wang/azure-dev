@@ -14,15 +14,15 @@ import (
 
 func TestExtraHeadersDecodeOnceAndReportOnce(t *testing.T) {
 	headers, err := ParseExtraHeaders(
-		`{"x-ms-mmi-test-in-prod":"true","x-client-tag":"slash=\u002f; path=%2F; literal=\\u002F; quote=\""}`)
+		`{"X-Ms-Mmi-Test-In-Prod":"true","x-client-tag":"Slash=\u002f; path=%2F; literal=\\u002F; quote=\""}`)
 	require.NoError(t, err)
-	assert.Equal(t, "slash=/; path=%2F; literal=\\u002F; quote=\"", headers.values["X-Client-Tag"])
+	assert.Equal(t, "Slash=/; path=%2F; literal=\\u002F; quote=\"", headers.values["X-Client-Tag"])
 	var stderr bytes.Buffer
 	notice := headers.Notice(&stderr)
 	require.NoError(t, notice())
 	require.NoError(t, notice())
-	assert.Equal(t, "CU extra headers: X-Client-Tag=\"slash=/; path=%2F; literal=\\\\u002F; quote=\\\"\" "+
-		"X-Ms-Mmi-Test-In-Prod=\"true\"\n", stderr.String())
+	assert.Equal(t, "CU extra headers: x-client-tag=\"Slash=/; path=%2F; literal=\\\\u002F; quote=\\\"\" "+
+		"x-ms-mmi-test-in-prod=\"true\"\n", stderr.String())
 }
 
 func TestExtraHeadersRejectInvalidConfigurationsWithoutEchoingValues(t *testing.T) {

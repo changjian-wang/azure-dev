@@ -221,10 +221,10 @@ func TestLoadExtraHeadersUsesOneCompleteMap(t *testing.T) {
 		invalid     bool
 		readDefault bool
 	}{
-		{name: "stored", want: "CU extra headers: X-User=\"saved\"\n", readDefault: true},
-		{name: "project", project: new(`{"X-Project":"project"}`), want: "CU extra headers: X-Project=\"project\"\n"},
+		{name: "stored", want: "CU extra headers: x-user=\"saved\"\n", readDefault: true},
+		{name: "project", project: new(`{"X-Project":"project"}`), want: "CU extra headers: x-project=\"project\"\n"},
 		{name: "process", process: new(`{"X-Process":"process"}`), project: new("not JSON"),
-			want: "CU extra headers: X-Process=\"process\"\n"},
+			want: "CU extra headers: x-process=\"process\"\n"},
 		{name: "empty process map", process: new("{}"), project: new(`{"X-Project":"project"}`)},
 		{name: "empty project map", project: new("{}")},
 		{name: "invalid process does not fall back", process: new(""), project: new("{}"), invalid: true},

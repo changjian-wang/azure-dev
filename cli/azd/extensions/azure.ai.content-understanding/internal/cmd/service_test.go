@@ -39,7 +39,7 @@ func TestServiceExtraHeadersReachSubmissionPollingRetryAndManagementWithoutChang
 	t.Setenv(config.ExtraHeadersSetting, `{"x-ms-mmi-test-in-prod":"true","x-client-tag":"bug bash; path=%2F"}`)
 	const endpoint = "https://selected.services.ai.azure.com"
 	const input = "https://input.test/document.pdf"
-	const notice = "CU extra headers: X-Client-Tag=\"bug bash; path=%2F\" X-Ms-Mmi-Test-In-Prod=\"true\"\n"
+	const notice = "CU extra headers: x-client-tag=\"bug bash; path=%2F\" x-ms-mmi-test-in-prod=\"true\"\n"
 	const result = `{"id":"op1","status":"Succeeded","result":{"contents":[]}}`
 	calls := map[string]int{}
 	original := http.DefaultTransport

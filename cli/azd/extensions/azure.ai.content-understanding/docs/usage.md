@@ -962,7 +962,7 @@ Headers apply to CU data-plane requests, including analyzer management,
 analysis, polling, retries, and explicitly selected CU endpoints. They are
 never added to input URLs, Azure management or authentication requests, or
 cross-origin redirects. On the first CU request the CLI prints the applied
-names and values to stderr, separately from redirected stdout and
+names in lowercase and their unchanged values to stderr, separately from redirected stdout and
 `--output-file`. The notice is not part of result data or telemetry.
 **Do not put secrets in these headers.** Values are visible in console notices,
 saved configuration, and potentially shell history.
