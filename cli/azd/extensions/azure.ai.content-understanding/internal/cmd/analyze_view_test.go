@@ -317,6 +317,7 @@ func TestViewShortcutHelpAndMetadata(t *testing.T) {
 	assert.Contains(t, help, `(default "json")`)
 	assert.Contains(t, help, `(default "skip")`)
 	assert.Regexp(t, `(?m)--time\s+: Print CU service-call timing to stderr \(default true\)`, help)
+	assert.Contains(t, help, "default: CU_POLLING_MS or 300")
 	assert.Contains(t, help, "--view=false is not supported")
 
 	stdout, stderr, err := executeRoot(t, "metadata")
@@ -634,7 +635,7 @@ func TestAnalyzePollingIntervalPrecedenceAndValidation(t *testing.T) {
 		want      time.Duration
 		err       string
 	}{
-		{name: "default", want: cuclient.DefaultPollInterval},
+		{name: "default", want: 300 * time.Millisecond},
 		{name: "environment", env: "750", want: 750 * time.Millisecond},
 		{name: "flag overrides environment", env: "750", args: []string{"--polling-ms", "1000"}, want: time.Second},
 		{name: "invalid environment", env: "fast", err: "CU_POLLING_MS must be an integer from 50 to 60000"},

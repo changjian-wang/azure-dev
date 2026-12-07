@@ -308,7 +308,7 @@ commands such as `config` and `analyzer validate` do not accept `--time`.
 ### Tune async polling
 
 Async analysis, analyzer creation, and analyzer copy poll the service every
-200 ms unless the service sends a `retry-after-ms`, `x-ms-retry-after-ms`, or
+300 ms unless the service sends a `retry-after-ms`, `x-ms-retry-after-ms`, or
 `Retry-After` header, which always takes precedence. For `analyze` and `view`,
 use `--polling-ms` or the process variable `CU_POLLING_MS` to choose another
 interval from 50 to 60000 milliseconds; the flag takes precedence. Longer
@@ -1047,7 +1047,7 @@ or process scope inputs.
 | `CU_API_KEY` | Optional process-only resource key for CU data-plane requests; unset means Entra ID. Always redacted. |
 | `CU_EXTRA_HEADERS` | [Extra CU request headers](#send-extra-cu-request-headers) as a JSON object of string values; unset sends no extra headers unless inherited. Do not use secrets. |
 | `CU_ON_EXISTS` | `analyze` existing-result policy: `error` (default), `skip`, or `reanalyze`; `--on-existing` takes precedence. The `view` shortcut defaults to `skip` instead. |
-| `CU_POLLING_MS` | [Async polling interval](#tune-async-polling) for `analyze` and `view` when the service sends no retry-after header: 50-60000 milliseconds, default `200`; `--polling-ms` takes precedence. |
+| `CU_POLLING_MS` | [Async polling interval](#tune-async-polling) for `analyze` and `view` when the service sends no retry-after header: 50-60000 milliseconds, default `300`; `--polling-ms` takes precedence. |
 | `AZD_ENVIRONMENT` | Project-environment selection; `--environment` takes precedence. |
 | `AZURE_TENANT_ID` | Entra user-access tenant; not looked up in API-key mode. |
 | `AZURE_SUBSCRIPTION_ID` | Azure resource scope and Entra tenant lookup. |

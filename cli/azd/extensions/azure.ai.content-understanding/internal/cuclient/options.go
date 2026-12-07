@@ -15,7 +15,7 @@ import (
 )
 
 // DefaultPollInterval is the LRO polling delay when the service sends no retry-after header.
-const DefaultPollInterval = 200 * time.Millisecond
+const DefaultPollInterval = 300 * time.Millisecond
 
 const cognitiveServicesScope = "https://cognitiveservices.azure.com/.default"
 

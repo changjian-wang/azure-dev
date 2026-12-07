@@ -108,6 +108,7 @@ func TestEnvironmentVariableHelpListsAllDefinitionsWithoutReadingValues(t *testi
 		assert.Contains(t, stdout, "Supported environment variables")
 		assert.NotContains(t, stdout, "private")
 		assert.NotContains(t, stdout, "CU_AUTH_MODE")
+		assert.Contains(t, stdout, "Values: integer milliseconds from 50 to 60000. Default: 300.")
 		for _, spec := range environmentVariables {
 			assert.Contains(t, stdout, spec.Name)
 			assert.Contains(t, stdout, spec.Description)

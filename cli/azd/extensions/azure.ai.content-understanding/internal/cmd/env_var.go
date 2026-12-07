@@ -62,7 +62,7 @@ var environmentVariables = []environmentVariableSpec{
 	},
 	{
 		Name: "CU_POLLING_MS", Description: "Async analysis polling interval when the service sends no retry-after header.",
-		Values: "integer milliseconds from 50 to 60000", Default: "200",
+		Values: "integer milliseconds from 50 to 60000", Default: fmt.Sprint(cuclient.DefaultPollInterval.Milliseconds()),
 		Scope: "analyze and view", Precedence: "--polling-ms > process",
 	},
 	{

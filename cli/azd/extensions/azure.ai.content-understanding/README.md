@@ -253,7 +253,7 @@ azd ai cu-pr view invoice.pdf --analyzer prebuilt-invoice
 It saves complete JSON to `invoice.pdf.result.json` and reopens a valid existing
 result without another service request. CU service timing is printed to stderr
 by default; use `--time=false` to disable it. Use `--output`, `--output-file`,
-or `--on-existing` to override those defaults. Async status polls every 200 ms
+or `--on-existing` to override those defaults. Async status polls every 300 ms
 unless the service requests a delay; use `--polling-ms` or `CU_POLLING_MS` to
 change it. If no result exists, analysis runs and may incur charges. See the
 [view shortcut](docs/usage.md#view-shortcut) for restrictions and examples.

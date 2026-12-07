@@ -184,7 +184,7 @@ func TestAsyncPollingUsesSubsecondIntervalUnlessServiceSendsRetryAfter(t *testin
 		header   string
 		want     time.Duration
 	}{
-		{name: "default", want: DefaultPollInterval},
+		{name: "default", want: 300 * time.Millisecond},
 		{name: "configured", interval: 75 * time.Millisecond, want: 75 * time.Millisecond},
 		{name: "retry-after-ms", header: "Retry-After-Ms", want: 350 * time.Millisecond},
 		{name: "x-ms-retry-after-ms", header: "X-Ms-Retry-After-Ms", want: 350 * time.Millisecond},
