@@ -8,12 +8,13 @@ not served to the browser.
 ## Current source
 
 - Repository: cu-viewer.
-- Source commit: `4d731f0bed7f24bfd5ee1bbcc9ca7b57efdf9306` on `feature/cu-analyze-view`.
+- Source commit: `f4f061ffd312b99071007b0a87a97215a49e989d` on `feature/cu-analyze-view`.
 - Included changes: The Viewer reads `2027-01-01` document results without dropping support for earlier versions.
   The `contents` button opens a keyboard-accessible file tree with names, icons, and original zero-based indices. Folder groups are not selectable; the active or hovered entry's full path appears below the tree.
   When the selected content has no source preview, its Markdown appears under an orange-on-dark-gray `Source preview unavailable. Showing Markdown.` banner, without the source toolbar or a duplicate Markdown tab. If no Markdown was returned, the banner only reports that the source preview is unavailable. For ZIP sessions the Viewer loads only the preview URL matching the selected content path, when present.
   Markdown retains safe table captions and wraps ordinary tables to the pane width. Tables that do not fit remain horizontally scrollable.
   Markdown can show soft line breaks and remembers the preference across Viewer sessions and extension reinstallations. Hover and text selection highlight the corresponding source words without moving the source; the locator pins both sides and only moves the source when needed. Search follows the active match without changing source zoom and expands only the disclosures hiding that match.
+  When the Markdown locator is visible, Tab from the content viewport focuses it before links and disclosures without scrolling. Enter or Space activates it.
   Result JSON locates descendant source groups and section/style spans within the selected content. Their locators keep the current page when it has a match, or jump to the first previewable page with highlights. A locator scrolls an offscreen match into view without changing zoom or moving a visible match. Selections persist during manual paging. For a pinned span, the `Continues on page N` button uses a solid purple background with white text and arrow. It stays at the lower right of the PDF viewport through zoom and pan, and jumps to the next highlighted page without clearing the selection.
   The `sections` and `styles` array locators highlight matching words once. Only the `sections` array draws an independent padded dashed frame per entry. The `styles` array and individual style locators do not draw enclosing frames.
   Dragging either native PDF scrollbar does not clear a pinned location. Activate the selected locator again to clear its highlight without moving the PDF.
@@ -26,7 +27,7 @@ not served to the browser.
 - Build command: `npm run build:viewer`, using Node.js 22.23.5 and the npm lockfile at the source commit above.
 - Imported on: 2026-12-07.
 - Payload: 230 plain files, including the root licenses.
-- Payload index SHA-256: `b0d6d4f257195c86ad60fba37f0963ad7fc225dcfbe912517e93d4f4ba8437c5`.
+- Payload index SHA-256: `f003e05335bc718edca976fe8d9051033ffe9e8ff969f675a5e8a66e9639af2e`.
 - Index format: UTF-8 entries sorted by relative POSIX path, each containing the path, NUL, lowercase file SHA-256 and LF. Only served payload files are included, not this README or Go source.
 
 This local preview includes the header-free shell, pointer-transparent temporary
