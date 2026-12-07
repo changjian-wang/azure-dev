@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	cuconfig "azure.ai.content-understanding/internal/config"
 	"azure.ai.content-understanding/internal/cuclient"
 	"azure.ai.content-understanding/internal/extensionidentity"
 
@@ -84,6 +85,49 @@ var fieldOrderConfigKeys = []string{
 	"extension", "installed", extensionidentity.ID(), "Viewer", "fieldOrderByAnalyzer",
 }
 
+// Keep this preference outside extension.installed, which uninstall removes.
+var markdownConfigKeys = append(strings.Split(cuconfig.UserConfigPath(), "."), "Viewer")
+
+const showLineBreaksKey = "showLineBreaks"
+
+type markdownPreferencesStore struct {
+	path string
+}
+
+func decodeShowLineBreaks(raw []byte) (bool, error) {
+	var value *bool
+	if err := json.Unmarshal(raw, &value); err != nil || value == nil {
+		return false, errors.New("Show line breaks must be a boolean")
+	}
+	return *value, nil
+}
+
+func (s *markdownPreferencesStore) load(ctx context.Context) (bool, error) {
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
+	layers, err := loadViewerConfig(s.path, markdownConfigKeys)
+	if err != nil {
+		return false, err
+	}
+	if raw, found := layers[len(layers)-1][showLineBreaksKey]; found {
+		return decodeShowLineBreaks(raw)
+	}
+	return false, nil
+}
+
+func (s *markdownPreferencesStore) save(ctx context.Context, enabled bool) error {
+	return updateViewerConfig(ctx, s.path, markdownConfigKeys, func(settings map[string]json.RawMessage) (bool, error) {
+		if enabled {
+			settings[showLineBreaksKey] = json.RawMessage("true")
+			return true, nil
+		}
+		_, found := settings[showLineBreaksKey]
+		delete(settings, showLineBreaksKey)
+		return found, nil
+	})
+}
+
 func decodeSavedFieldOrder(raw json.RawMessage) (FieldOrder, error) {
 	var order FieldOrder
 	if err := json.Unmarshal(raw, &order); err != nil {
@@ -131,9 +175,9 @@ func migrateFieldOrderKeys(orders map[string]json.RawMessage) (bool, error) {
 	return migrated, nil
 }
 
-func (s *fieldOrderStore) load() ([]map[string]json.RawMessage, error) {
+func loadViewerConfig(path string, keys []string) ([]map[string]json.RawMessage, error) {
 	root := make(map[string]json.RawMessage)
-	body, err := os.ReadFile(s.path)
+	body, err := os.ReadFile(path)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return nil, err
 	}
@@ -143,7 +187,7 @@ func (s *fieldOrderStore) load() ([]map[string]json.RawMessage, error) {
 		}
 	}
 	layers := []map[string]json.RawMessage{root}
-	for _, key := range fieldOrderConfigKeys {
+	for _, key := range keys {
 		child := make(map[string]json.RawMessage)
 		if raw, found := layers[len(layers)-1][key]; found {
 			if err := json.Unmarshal(raw, &child); err != nil || child == nil {
@@ -159,7 +203,7 @@ func (s *fieldOrderStore) Load(ctx context.Context) (FieldOrder, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	layers, err := s.load()
+	layers, err := loadViewerConfig(s.path, fieldOrderConfigKeys)
 	if err != nil {
 		return nil, err
 	}
@@ -168,10 +212,10 @@ func (s *fieldOrderStore) Load(ctx context.Context) (FieldOrder, error) {
 		return nil, err
 	}
 	if migrated {
-		if err := s.update(ctx, migrateFieldOrderKeys); err != nil {
+		if err := updateViewerConfig(ctx, s.path, fieldOrderConfigKeys, migrateFieldOrderKeys); err != nil {
 			return nil, err
 		}
-		layers, err = s.load()
+		layers, err = loadViewerConfig(s.path, fieldOrderConfigKeys)
 		if err != nil {
 			return nil, err
 		}
@@ -186,7 +230,7 @@ func (s *fieldOrderStore) Save(ctx context.Context, order FieldOrder) error {
 	if err := validateFieldOrder(order); err != nil {
 		return err
 	}
-	return s.update(ctx, func(orders map[string]json.RawMessage) (bool, error) {
+	return updateViewerConfig(ctx, s.path, fieldOrderConfigKeys, func(orders map[string]json.RawMessage) (bool, error) {
 		migrated, err := migrateFieldOrderKeys(orders)
 		if err != nil {
 			return false, err
@@ -213,12 +257,12 @@ func (s *fieldOrderStore) Save(ctx context.Context, order FieldOrder) error {
 	})
 }
 
-func (s *fieldOrderStore) update(
-	ctx context.Context, edit func(map[string]json.RawMessage) (bool, error),
+func updateViewerConfig(
+	ctx context.Context, path string, keys []string, edit func(map[string]json.RawMessage) (bool, error),
 ) (resultErr error) {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	lock := flock.New(s.path + ".viewer.lock")
+	lock := flock.New(path + ".viewer.lock")
 	locked, err := lock.TryLockContext(ctx, 25*time.Millisecond)
 	if err != nil {
 		return err
@@ -229,7 +273,7 @@ func (s *fieldOrderStore) update(
 	defer func() { resultErr = errors.Join(resultErr, lock.Unlock()) }()
 
 	// Reload after locking: the azd RPC config is a command-lifetime snapshot.
-	layers, err := s.load()
+	layers, err := loadViewerConfig(path, keys)
 	if err != nil {
 		return err
 	}
@@ -241,22 +285,22 @@ func (s *fieldOrderStore) update(
 		return nil
 	}
 	// Merge literal keys instead of passing the dotted extension ID to Config.Set.
-	for index := len(fieldOrderConfigKeys) - 1; index >= 0; index-- {
+	for index := len(keys) - 1; index >= 0; index-- {
 		if index >= 3 && len(layers[index+1]) == 0 {
-			delete(layers[index], fieldOrderConfigKeys[index])
+			delete(layers[index], keys[index])
 			continue
 		}
 		body, err := json.Marshal(layers[index+1])
 		if err != nil {
 			return err
 		}
-		layers[index][fieldOrderConfigKeys[index]] = body
+		layers[index][keys[index]] = body
 	}
 	body, err := json.MarshalIndent(layers[0], "", "  ")
 	if err != nil {
 		return err
 	}
-	return replaceViewerConfig(ctx, s.path, body)
+	return replaceViewerConfig(ctx, path, body)
 }
 
 func replaceViewerConfig(ctx context.Context, path string, body []byte) (resultErr error) {

@@ -23,7 +23,7 @@ and source handle. Existing CLI output formats and the analysis flow are unchang
 ## Serving contract
 
 Each session binds `127.0.0.1` on a dynamic port and uses an unpredictable path.
-Only embedded files, the previewable source (if any), and `session.json` are served; no
+Only embedded files, the previewable source (if any), `session.json`, and optional preference routes are served; no
 directory listings, working-directory files, Go source, credentials or profiles
 are exposed. Source byte ranges and HEAD requests remain supported.
 
@@ -48,7 +48,14 @@ outlines without adding comparison columns or statistics. Image sources and
 non-Fields details retain their existing visuals. This is a frontend-only change;
 the Go session contract and preference behavior are unchanged.
 
-Host/Origin checks, GET/HEAD-only handling, CSP, correct JS/Worker/WASM MIME,
+The Markdown preference capability is advertised as `showLineBreaksUrl` in
+`session.json`. It uses GET/HEAD to read and PUT with a JSON boolean to save, scoped
+to the same session. Off is the default. The setting is shared across the build's
+analyzers and stored under the CU user configuration's `Viewer.showLineBreaks`,
+outside of `extension.installed` so uninstalling and reinstalling does not clear
+it. It does not write to the document, analysis result, or analyzer field order.
+
+Host/Origin checks, GET/HEAD-only handling for data and assets, CSP, correct JS/Worker/WASM MIME,
 `no-store`, `nosniff`, `no-referrer` and same-origin resource policy are retained.
 The command remains in the foreground until Ctrl+C; closing a tab is not a
 shutdown signal. Viewing makes no additional Azure calls or external resource

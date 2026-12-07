@@ -19,6 +19,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -28,6 +29,7 @@ import (
 	"azure.ai.content-understanding/internal/exterrors"
 
 	"github.com/azure/azure-dev/cli/azd/pkg/azdext"
+	azdconfig "github.com/azure/azure-dev/cli/azd/pkg/config"
 )
 
 const contentSecurityPolicy = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; " +
@@ -36,24 +38,25 @@ const contentSecurityPolicy = "default-src 'self'; script-src 'self' 'wasm-unsaf
 	"frame-ancestors 'none'; form-action 'none'"
 
 type Session struct {
-	assets      fs.FS
-	source      *os.File
-	sourceInfo  fs.FileInfo
-	sourceType  string
-	sourcePath  string
-	zip         *zipPreviews
-	labels      json.RawMessage
-	warnings    []string
-	sessionJSON []byte
-	fieldOrders FieldOrderStore
-	listener    net.Listener
-	server      *http.Server
-	prefix      string
-	address     string
-	output      io.Writer
-	open        browserOpener
-	closeOnce   sync.Once
-	closeErr    error
+	assets              fs.FS
+	source              *os.File
+	sourceInfo          fs.FileInfo
+	sourceType          string
+	sourcePath          string
+	zip                 *zipPreviews
+	labels              json.RawMessage
+	warnings            []string
+	sessionJSON         []byte
+	fieldOrders         FieldOrderStore
+	markdownPreferences *markdownPreferencesStore
+	listener            net.Listener
+	server              *http.Server
+	prefix              string
+	address             string
+	output              io.Writer
+	open                browserOpener
+	closeOnce           sync.Once
+	closeErr            error
 }
 
 // Prepare checks the local source and resources and reserves a loopback port before analysis.
@@ -61,7 +64,16 @@ func Prepare(ctx context.Context, input analysis.Input, output io.Writer) (*Sess
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	return prepare(ctx, input, output, viewerstatic.Files)
+	path, err := azdconfig.GetUserConfigFilePath()
+	if err != nil {
+		return nil, err
+	}
+	session, err := prepare(ctx, input, output, viewerstatic.Files)
+	if err != nil {
+		return nil, err
+	}
+	session.markdownPreferences = &markdownPreferencesStore{path: path}
+	return session, nil
 }
 
 func prepare(
@@ -153,13 +165,14 @@ func (s *Session) show(
 			"The source changed before the viewer started.", "Keep the source unchanged and retry the command.")
 	}
 	data := struct {
-		Source         *string           `json:"source"`
-		ContentSources map[string]string `json:"contentSources,omitempty"`
-		Name           string            `json:"name"`
-		Result         json.RawMessage   `json:"result,omitempty"`
-		Labels         json.RawMessage   `json:"labels,omitempty"`
-		FieldOrderURL  string            `json:"fieldOrderUrl,omitempty"`
-		Warnings       []string          `json:"warnings,omitempty"`
+		Source            *string           `json:"source"`
+		ContentSources    map[string]string `json:"contentSources,omitempty"`
+		Name              string            `json:"name"`
+		Result            json.RawMessage   `json:"result,omitempty"`
+		Labels            json.RawMessage   `json:"labels,omitempty"`
+		FieldOrderURL     string            `json:"fieldOrderUrl,omitempty"`
+		ShowLineBreaksURL string            `json:"showLineBreaksUrl,omitempty"`
+		Warnings          []string          `json:"warnings,omitempty"`
 	}{
 		Name: s.sourceInfo.Name(), Result: response, Labels: s.labels, Warnings: s.warnings,
 	}
@@ -188,6 +201,9 @@ func (s *Session) show(
 	s.fieldOrders = fieldOrders
 	if fieldOrders != nil {
 		data.FieldOrderURL = "./field-order"
+	}
+	if s.markdownPreferences != nil {
+		data.ShowLineBreaksURL = "./show-line-breaks"
 	}
 	var err error
 	s.sessionJSON, err = json.Marshal(data)
@@ -292,6 +308,10 @@ func (s *Session) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
 		s.serveFieldOrder(writer, request)
 		return
 	}
+	if name == "show-line-breaks" && s.markdownPreferences != nil {
+		s.serveShowLineBreaks(writer, request)
+		return
+	}
 	if request.Method != http.MethodGet && request.Method != http.MethodHead {
 		writer.Header().Set("Allow", "GET, HEAD")
 		http.Error(writer, "Method not allowed", http.StatusMethodNotAllowed)
@@ -385,6 +405,49 @@ func (s *Session) serveFieldOrder(writer http.ResponseWriter, request *http.Requ
 		if err := s.fieldOrders.Save(request.Context(), order); err != nil {
 			s.server.ErrorLog.Print("Analyzer field order was not saved to azd settings.")
 			http.Error(writer, "Analyzer field order was not saved to azd settings.", http.StatusInternalServerError)
+			return
+		}
+		writer.WriteHeader(http.StatusNoContent)
+	default:
+		writer.Header().Set("Allow", "GET, HEAD, PUT")
+		http.Error(writer, "Method not allowed", http.StatusMethodNotAllowed)
+	}
+}
+
+func (s *Session) serveShowLineBreaks(writer http.ResponseWriter, request *http.Request) {
+	switch request.Method {
+	case http.MethodGet, http.MethodHead:
+		enabled, err := s.markdownPreferences.load(request.Context())
+		if err != nil {
+			s.server.ErrorLog.Print("Markdown preferences could not be read from azd settings.")
+			http.Error(writer, "Markdown preferences could not be read from azd settings.", http.StatusInternalServerError)
+			return
+		}
+		writer.Header().Set("Content-Type", "application/json; charset=utf-8")
+		http.ServeContent(writer, request, "show-line-breaks.json", time.Time{}, strings.NewReader(strconv.FormatBool(enabled)))
+	case http.MethodPut:
+		contentType, _, err := mime.ParseMediaType(request.Header.Get("Content-Type"))
+		if err != nil || contentType != "application/json" {
+			http.Error(writer, "Show line breaks requires application/json.", http.StatusUnsupportedMediaType)
+			return
+		}
+		body, err := io.ReadAll(http.MaxBytesReader(writer, request.Body, 32))
+		if err != nil {
+			code := http.StatusBadRequest
+			if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
+				code = http.StatusRequestEntityTooLarge
+			}
+			http.Error(writer, "Show line breaks could not be read.", code)
+			return
+		}
+		enabled, err := decodeShowLineBreaks(body)
+		if err != nil {
+			http.Error(writer, "Show line breaks requires a JSON boolean.", http.StatusBadRequest)
+			return
+		}
+		if err := s.markdownPreferences.save(request.Context(), enabled); err != nil {
+			s.server.ErrorLog.Print("Markdown preferences were not saved to azd settings.")
+			http.Error(writer, "Markdown preferences were not saved to azd settings.", http.StatusInternalServerError)
 			return
 		}
 		writer.WriteHeader(http.StatusNoContent)

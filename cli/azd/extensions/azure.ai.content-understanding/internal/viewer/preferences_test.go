@@ -101,6 +101,45 @@ func TestDefaultFieldOrderDoesNotCreateConfiguration(t *testing.T) {
 	require.ErrorIs(t, err, os.ErrNotExist)
 }
 
+func TestMarkdownPreferencePersistsOutsideInstallationAndPreservesFieldOrder(t *testing.T) {
+	directory := t.TempDir()
+	t.Setenv("AZD_CONFIG_DIR", directory)
+	path := filepath.Join(directory, "config.json")
+	ctx := t.Context()
+	first := &markdownPreferencesStore{path: path}
+	enabled, err := first.load(ctx)
+	require.NoError(t, err)
+	assert.False(t, enabled)
+	require.NoError(t, first.save(ctx, false))
+	_, err = os.Stat(path)
+	require.ErrorIs(t, err, os.ErrNotExist)
+
+	require.NoError(t, first.save(ctx, true))
+	orders, err := NewFieldOrderStore("prebuilt-layout")
+	require.NoError(t, err)
+	order := FieldOrder{"$root": {"/A"}}
+	require.NoError(t, orders.Save(ctx, order))
+	second := &markdownPreferencesStore{path: path}
+	enabled, err = second.load(ctx)
+	require.NoError(t, err)
+	assert.True(t, enabled)
+
+	body, err := os.ReadFile(path)
+	require.NoError(t, err)
+	var configuration map[string]json.RawMessage
+	require.NoError(t, json.Unmarshal(body, &configuration))
+	assert.NotContains(t, string(configuration["extension"]), showLineBreaksKey)
+	assert.Contains(t, string(configuration["extensions"]), showLineBreaksKey)
+
+	require.NoError(t, second.save(ctx, false))
+	enabled, err = first.load(ctx)
+	require.NoError(t, err)
+	assert.False(t, enabled)
+	saved, err := orders.Load(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, order, saved)
+}
+
 func TestConcurrentAnalyzerCustomizationsMergeFreshConfiguration(t *testing.T) {
 	t.Setenv("AZD_CONFIG_DIR", t.TempDir())
 	stores := make([]FieldOrderStore, 8)
@@ -323,4 +362,28 @@ func TestFieldOrderHTTPIsSessionScopedValidatedAndExplicitOnFailure(t *testing.T
 		assert.NotContains(t, response.Body.String(), "private")
 	}
 	assert.NotContains(t, output.String(), "private")
+}
+
+func TestShowLineBreaksHTTPRejectsInvalidAndForeignWrites(t *testing.T) {
+	var output bytes.Buffer
+	session := testSession(t, &output)
+	session.markdownPreferences = &markdownPreferencesStore{path: filepath.Join(t.TempDir(), "config.json")}
+	request := func(method, body, origin string) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequestWithContext(t.Context(), method, session.address+"show-line-breaks", strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Origin", origin)
+		response := httptest.NewRecorder()
+		session.ServeHTTP(response, req)
+		return response
+	}
+	assert.Equal(t, "false", request(http.MethodGet, "", "").Body.String())
+	assert.Equal(t, http.StatusForbidden, request(http.MethodPut, "true", "https://other.example").Code)
+	for _, body := range []string{`null`, `"true"`, `true false`} {
+		assert.Equal(t, http.StatusBadRequest, request(http.MethodPut, body, "").Code)
+	}
+	assert.Equal(t, http.StatusRequestEntityTooLarge, request(http.MethodPut, strings.Repeat(" ", 40)+"true", "").Code)
+	assert.Equal(t, "false", request(http.MethodGet, "", "").Body.String())
+	require.Equal(t, http.StatusNoContent, request(http.MethodPut, "true", "").Code)
+	assert.Equal(t, "true", request(http.MethodGet, "", "").Body.String())
 }
