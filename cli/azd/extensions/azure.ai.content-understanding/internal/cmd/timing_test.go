@@ -17,6 +17,7 @@ import (
 	"azure.ai.content-understanding/internal/cuclient"
 	"azure.ai.content-understanding/internal/testutil"
 
+	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -24,7 +25,7 @@ import (
 func TestCUTimingCommandScopeAndOfflineSchema(t *testing.T) {
 	root := NewRootCommand()
 	for _, path := range []string{
-		"analyze", "analyzer list", "analyzer show", "analyzer create", "analyzer delete", "analyzer copy",
+		"analyze", "view", "analyzer list", "analyzer show", "analyzer create", "analyzer delete", "analyzer copy",
 		"analyzer test", "analyzer schema create", "defaults show", "defaults set", "doctor",
 		"infra _models", "infra _postprovision-v1",
 	} {
@@ -56,6 +57,87 @@ func TestCUTimingRoundsAndDoesNotColorRedirectedOutput(t *testing.T) {
 		formatCUTiming(cuclient.Timing{Input: 3, Call: 184 * time.Millisecond}))
 	var redirected bytes.Buffer
 	assert.Equal(t, "CU timing: call=0.18s", timingColor(&redirected)("CU timing: call=0.18s"))
+}
+
+func TestViewShortcutServiceTiming(t *testing.T) {
+	const endpoint = "https://timing.test"
+	const completed = `{"id":"op1","status":"Succeeded","result":{"analyzerId":"prebuilt-image",` +
+		`"apiVersion":"2025-11-01","contents":[{"kind":"document","markdown":"Example"}]}}`
+
+	for _, test := range []struct {
+		name       string
+		command    string
+		flags      []string
+		saved      bool
+		wantTiming bool
+	}{
+		{name: "view defaults to timing", command: "view", wantTiming: true},
+		{name: "view explicitly enables timing", command: "view", flags: []string{"--time"}, wantTiming: true},
+		{name: "view disables timing", command: "view", flags: []string{"--time=false"}},
+		{name: "analyze remains opt-in", command: "analyze"},
+		{name: "reopening a result makes no service call", command: "view", saved: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Setenv("NO_COLOR", "1")
+			t.Setenv("AZD_CONFIG_DIR", testutil.TempDir(t))
+			fixture := newAnalyzeFixture(t)
+			client, err := cuclient.NewRESTTransportWithKeyCredential(
+				endpoint, azcore.NewKeyCredential("synthetic-key"), &cuclient.TransportOptions{
+					Transport: &http.Client{Transport: serviceHTTPTransport(func(request *http.Request) (*http.Response, error) {
+						header := http.Header{"Content-Type": {"application/json"}}
+						status, body := http.StatusOK, completed
+						if request.Method == http.MethodPost {
+							status, body = http.StatusAccepted, `{"id":"op1","status":"NotStarted"}`
+							header.Set("Operation-Location", endpoint+"/contentunderstanding/analyzerResults/op1")
+						} else {
+							assert.Equal(t, http.MethodGet, request.Method)
+						}
+						return &http.Response{
+							StatusCode: status, Header: header,
+							Body: io.NopCloser(strings.NewReader(body)), Request: request,
+						}, nil
+					})},
+				})
+			require.NoError(t, err)
+			fixture.client.call = client.Analyze
+
+			input := filepath.Join(testutil.TempDir(t), "invoice.pdf")
+			require.NoError(t, os.WriteFile(input, []byte("%PDF-1.7\n"), 0o600))
+			output := input + ".result.json"
+			if test.saved {
+				require.NoError(t, os.WriteFile(output, []byte(completed), 0o600))
+			}
+			args := []string{input}
+			if test.command == "analyze" {
+				args = append(args, "--view", "--output", "json", "--output-file", output)
+			}
+			args = append(args, test.flags...)
+			view := &fakeAnalyzeViewer{}
+			stdout, stderr, err := fixture.executeNamedWithViewer(t.Context(), test.command, view.prepare, args...)
+			require.NoError(t, err)
+			assert.True(t, json.Valid([]byte(stdout)))
+			assert.NotContains(t, stdout, "CU timing:")
+			assert.Contains(t, stderr, "Viewer status.")
+			if test.wantTiming {
+				assert.Regexp(t, `(?m)^CU timing: analyze call=[0-9]+\.[0-9]{2}s `+
+					`polling=[0-9]+\.[0-9]{2}s total=[0-9]+\.[0-9]{2}s$`, stderr)
+			} else {
+				assert.NotContains(t, stderr, "CU timing:")
+			}
+			if test.saved {
+				assert.Zero(t, fixture.client.calls.Load())
+				assert.Contains(t, stdout, `"status": "skipped"`)
+			} else {
+				assert.EqualValues(t, 1, fixture.client.calls.Load())
+				assert.Contains(t, stdout, `"status": "succeeded"`)
+			}
+			// #nosec G304 -- Reads the result created in this test's private directory.
+			body, err := os.ReadFile(output)
+			require.NoError(t, err)
+			assert.JSONEq(t, completed, string(body))
+			assert.NotContains(t, string(body), "CU timing:")
+		})
+	}
 }
 
 func TestCUTimingReportsBatchItemsIndividuallyEvenWhenOneFails(t *testing.T) {

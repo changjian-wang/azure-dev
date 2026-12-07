@@ -8,6 +8,7 @@ import (
 	"maps"
 	"os"
 	"strings"
+	"time"
 	"unicode"
 
 	"azure.ai.content-understanding/internal/cuclient"
@@ -15,6 +16,8 @@ import (
 )
 
 type Options struct {
+	// PollInterval is a command-resolved LRO polling delay; zero uses the client default.
+	PollInterval     time.Duration
 	Endpoint         string
 	APIVersion       string
 	DefaultAnalyzer  string
@@ -26,6 +29,7 @@ type Options struct {
 }
 
 type Resolved struct {
+	PollInterval     time.Duration         `json:"-"`
 	APIKey           string                `json:"-"`
 	ExtraHeaders     cuclient.ExtraHeaders `json:"-"`
 	Environment      string
@@ -74,6 +78,7 @@ func resolve(
 		return result, persistedKey()
 	}
 	result.APIKey = process["CU_API_KEY"]
+	result.PollInterval = options.PollInterval
 	var err error
 	result.Sources = make(map[string]string)
 	setting := func(name, flag, flagName, fallback string) (string, error) {

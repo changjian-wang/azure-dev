@@ -65,7 +65,7 @@ func TestRecordedAnalysisCommands(t *testing.T) {
 						start := time.Now()
 						require.NoError(t, root.ExecuteContext(t.Context()))
 						require.NoError(t, transport.complete())
-						assert.Equal(t, time.Duration(test.interactions-2)*time.Second, time.Since(start),
+						assert.Equal(t, time.Duration(test.interactions-2)*cuclient.DefaultPollInterval, time.Since(start),
 							"virtual time preserves every polling interval, not shortened cassette playback")
 						assert.Empty(t, stderr.String())
 						terminal := fixture.Interactions[len(fixture.Interactions)-1].Response.Body

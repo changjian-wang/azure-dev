@@ -7,7 +7,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
+	"path/filepath"
 	"strings"
 	"unicode/utf8"
 
@@ -17,6 +19,7 @@ import (
 	"azure.ai.content-understanding/internal/localio"
 	"azure.ai.content-understanding/internal/viewer"
 
+	"github.com/azure/azure-dev/cli/azd/pkg/azdext"
 	"github.com/spf13/cobra"
 )
 
@@ -31,6 +34,70 @@ type viewerFactory func(context.Context, analysis.Input, io.Writer) (analyzeView
 
 func prepareViewer(ctx context.Context, input analysis.Input, output io.Writer) (analyzeViewer, error) {
 	return viewer.Prepare(ctx, input, output)
+}
+
+func newViewCommand(
+	extCtx *azdext.ExtensionContext, open sessionFactory, openViewer viewerFactory,
+) *cobra.Command {
+	cmd := newAnalyzeCommand(extCtx, open, openViewer, true)
+	cmd.Use = "view [FILE]"
+	cmd.Short = "Analyze and view one local file"
+	cmd.Long = "Analyze and view one local file, or reopen its saved result.\n\n" +
+		"Equivalent to analyze with --view, --output json, --output-file <FILE>.result.json, " +
+		"--on-existing skip, and --time.\n" +
+		"Override --output, --output-file, or --on-existing; use --time=false to disable timing. " +
+		"Other analyze options also apply, but --view cannot be disabled.\n" +
+		"Only one local file is supported; --source, --url, --pattern, and --recursive cannot be used.\n" +
+		"--dry-run, --pretty, and --output-dir also cannot be used.\n" +
+		"A skipped result must be complete successful JSON; if no result exists, analysis may incur charges.\n" +
+		"The local viewer runs until Ctrl+C."
+	cmd.Example = `  azd ai cu view invoice.pdf
+    Analyze and view one file, or reopen invoice.pdf.result.json if it already exists.
+
+  azd ai cu view --file invoice.pdf --analyzer prebuilt-invoice --on-existing reanalyze
+    Analyze again with the selected analyzer and replace an existing result.
+
+  azd ai cu view invoice.pdf --output markdown --output-file invoice.result.md
+    View the complete response while saving Markdown to a custom path.`
+
+	flags := cmd.Flags()
+	flags.Lookup("file").Usage = "Select one local file instead of a positional argument"
+	flags.Lookup("view").Usage = "View the result; --view=false is not supported by this command"
+	flags.Lookup("output-file").Usage = "Save one result (default: <FILE>.result.json)"
+	flags.Lookup("on-existing").Usage = "Existing results: error, skip, reanalyze; overrides CU_ON_EXISTS"
+	runAnalyze := cmd.RunE
+	cmd.RunE = func(cmd *cobra.Command, args []string) error {
+		flags := cmd.Flags()
+		enabled, err := flags.GetBool("view")
+		if err != nil {
+			return fmt.Errorf("read --view: %w", err)
+		}
+		if !enabled {
+			return commandError(exterrors.CodeConflictingArguments,
+				"--view=false cannot be used with the view command.",
+				"Omit --view or use analyze without --view.")
+		}
+		if !flags.Changed("output-file") {
+			files, err := flags.GetStringArray("file")
+			if err != nil {
+				return fmt.Errorf("read --file: %w", err)
+			}
+			var target string
+			switch {
+			case len(args) == 1 && len(files) == 0:
+				target = args[0]
+			case len(args) == 0 && len(files) == 1:
+				target = files[0]
+			}
+			if target != "" {
+				if err := flags.Set("output-file", target+".result.json"); err != nil {
+					return fmt.Errorf("set default --output-file: %w", err)
+				}
+			}
+		}
+		return runAnalyze(cmd, args)
+	}
+	return cmd
 }
 
 func discoverViewerInput(ctx context.Context, options analysis.InputOptions) ([]analysis.Input, error) {
@@ -68,6 +135,16 @@ func viewSkippedAnalysis(
 	analyzer, err := savedResultAnalyzer(response)
 	if err != nil {
 		return err
+	}
+	if _, ok := interactiveTerminal(cmd.ErrOrStderr()); ok {
+		path, err := filepath.Abs(*output.Path)
+		if err != nil {
+			path = *output.Path
+		}
+		if _, err := fmt.Fprintln(cmd.ErrOrStderr(),
+			actionText("default", "Reusing existing result: "+path)); err != nil {
+			return fmt.Errorf("write reused result status: %w", err)
+		}
 	}
 	session, err := openViewer(ctx, output.Input, cmd.ErrOrStderr())
 	if err != nil {

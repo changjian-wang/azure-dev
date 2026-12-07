@@ -38,8 +38,13 @@ type analysisProgress struct {
 }
 
 func progressTerminal(writer io.Writer, format string) (*os.File, bool) {
+	file, ok := interactiveTerminal(writer)
+	return file, ok && (format == "default" || format == "markdown")
+}
+
+func interactiveTerminal(writer io.Writer) (*os.File, bool) {
 	file, ok := writer.(*os.File)
-	return file, ok && (format == "default" || format == "markdown") && azdext.IsInteractiveTerminal(file)
+	return file, ok && azdext.IsInteractiveTerminal(file)
 }
 
 func newAnalysisProgress(ctx context.Context, writer io.Writer, width int) *analysisProgress {

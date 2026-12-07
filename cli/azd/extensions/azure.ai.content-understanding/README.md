@@ -244,6 +244,20 @@ with that analysis:
 azd ai cu analyze invoice.pdf --analyzer prebuilt-invoice --view
 ```
 
+The private preview also has a shortcut for one local file:
+
+```powershell
+azd ai cu-pr view invoice.pdf --analyzer prebuilt-invoice
+```
+
+It saves complete JSON to `invoice.pdf.result.json` and reopens a valid existing
+result without another service request. CU service timing is printed to stderr
+by default; use `--time=false` to disable it. Use `--output`, `--output-file`,
+or `--on-existing` to override those defaults. Async status polls every 200 ms
+unless the service requests a delay; use `--polling-ms` or `CU_POLLING_MS` to
+change it. If no result exists, analysis runs and may incur charges. See the
+[view shortcut](docs/usage.md#view-shortcut) for restrictions and examples.
+
 The compiled Viewer page is bundled with the extension from
 [cu-viewer-static](cu-viewer-static). Go builds and installed viewing need no
 Node.js, npm, Python, resource download, or Viewer cache. There is no separate
@@ -361,6 +375,7 @@ empty); `--spec` findings retain locations in the original service-contract body
 | Command | Purpose |
 | --- | --- |
 | `azd ai cu analyze` | Analyze local files, directories, or HTTPS URLs. |
+| `azd ai cu-pr view` | Analyze or reopen one local file in the Viewer. |
 | `azd ai cu analyzer` | List, show, create, copy, delete, validate, and test analyzers. |
 | `azd ai cu analyzer schema create` | Generate an offline starter or suggest fields from a sample. |
 | `azd ai cu defaults` | Read or configure resource-level model-to-deployment defaults. |

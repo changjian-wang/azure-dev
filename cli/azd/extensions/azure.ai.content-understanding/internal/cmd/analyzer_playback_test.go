@@ -28,8 +28,8 @@ var recordedLifecycleCases = []struct {
 	createStart, createEnd, show int
 	polls                        time.Duration
 }{
-	{"basic", 0, 4, 0, time.Second},
-	{"recorded-template", 4, 11, 1, 4 * time.Second},
+	{"basic", 0, 4, 0, cuclient.DefaultPollInterval},
+	{"recorded-template", 4, 11, 1, 4 * cuclient.DefaultPollInterval},
 }
 
 type recordedAnalyzerStep struct {

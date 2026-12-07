@@ -99,7 +99,7 @@ func newRESTTransportWithCredential(
 		return nil, restDomainError(err)
 	}
 	return &RESTTransport{
-		client: client, endpoint: normalized, apiVersion: settings.APIVersion, pollInterval: time.Second,
+		client: client, endpoint: normalized, apiVersion: settings.APIVersion, pollInterval: settings.PollInterval,
 	}, nil
 }
 

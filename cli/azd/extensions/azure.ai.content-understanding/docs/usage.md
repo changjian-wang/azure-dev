@@ -278,7 +278,8 @@ neither request service reuse nor contribute to billed usage.
 
 Add `--time` to `analyze`, analyzer management and testing, `analyzer schema
 create`, `defaults`, or `doctor` to show client-observed service time in
-seconds. For example:
+seconds. The `view` shortcut enables it by default; use `--time=false` to turn
+it off. For example:
 
 ```bash
 azd ai cu-pr analyze invoice.pdf --time --output json > result.json
@@ -303,6 +304,20 @@ without changing the command's status, request behavior, or result format.
 Commands that make no CU requests (for example, dry runs, reopening a saved
 analysis, or building a schema template) produce no timing. Purely local
 commands such as `config` and `analyzer validate` do not accept `--time`.
+
+### Tune async polling
+
+Async analysis, analyzer creation, and analyzer copy poll the service every
+200 ms unless the service sends a `retry-after-ms`, `x-ms-retry-after-ms`, or
+`Retry-After` header, which always takes precedence. For `analyze` and `view`,
+use `--polling-ms` or the process variable `CU_POLLING_MS` to choose another
+interval from 50 to 60000 milliseconds; the flag takes precedence. Longer
+intervals send fewer status requests but can add up to one interval of latency.
+
+```bash
+azd ai cu-pr view invoice.pdf --polling-ms 1000
+CU_POLLING_MS=500 azd ai cu-pr analyze invoice.pdf --output json
+```
 
 ### Migration from earlier preview versions
 
@@ -389,10 +404,9 @@ azd ai cu analyze first.pdf second.pdf --output-dir ./results
 
 The `analyze --view` command automatically checks beside a local PDF for
 `<PDF>.labels.json` (for example, `invoice.pdf.labels.json`) and compares valid
-labels with the analysis it just performed. This is the only CLI entry point
-for label viewing; it uses the normal Analyze flow and does not read a saved
-`.result.json` file. No sidecar means the regular Viewer; an unreadable or
-invalid sidecar produces a warning and the analysis remains viewable.
+labels with the analysis. The `view` shortcut uses the same comparison, including
+when a saved JSON result is reopened. No sidecar means the regular Viewer; an
+unreadable or invalid sidecar produces a warning and the analysis remains viewable.
 
 - Provide exactly one local PDF with `--view`. URLs, directories and unsupported
   source types are rejected before authentication or service calls. Images
@@ -502,6 +516,37 @@ Preparation failures are written to diagnostic output, not result JSON, and
 stop before analysis or browser startup. Source documents and analysis results remain read-only; the Viewer makes no
 additional Azure calls. Omit `--view` (or use `--view=false`) to retain ordinary
 analysis without resource preparation or the local service.
+
+#### View shortcut
+
+The private preview provides a shortcut for one local file:
+
+```bash
+azd ai cu-pr view "invoice.pdf" --analyzer prebuilt-invoice
+```
+
+This is equivalent to:
+
+```bash
+azd ai cu-pr analyze "invoice.pdf" --analyzer prebuilt-invoice --view \
+  --output json --output-file "invoice.pdf.result.json" --on-existing skip --time
+```
+
+The default result path is the supplied file path with `.result.json` appended.
+The file may also be selected with `--file`. Override `--output`, `--output-file`,
+or `--on-existing` explicitly, or use `--time=false` to disable timing; other
+`analyze` options are forwarded subject to the same Viewer and output restrictions.
+`--view=false` is rejected. In particular,
+`--dry-run`, `--pretty`, and `--output-dir` cannot be used with the shortcut.
+The default `skip` policy takes precedence over `CU_ON_EXISTS`; an explicit
+`--on-existing` takes precedence over the default.
+
+If the output already exists, `skip` opens it without authentication or another
+analysis, and the file must contain a complete successful JSON response. If it
+does not exist, the command analyzes the input and may incur charges. Changing
+`--output` to Markdown does not change the default `.result.json` filename, and
+saved Markdown cannot be reopened with `skip`; choose another `--output-file`
+and use `--on-existing reanalyze` when appropriate.
 
 #### Open a saved analysis
 
@@ -976,8 +1021,9 @@ or prints credential values.
 
 Use `azd ai cu env-var list` to inspect currently set supported process inputs with sensitive
 values redacted. It does not dump saved azd environment settings or unrelated
-variables. `CU_ON_EXISTS` supplies the analysis existing-result policy when
-`--on-existing` is absent. Legacy `FOUNDRY_ENDPOINT` values are not an alias for
+variables. `CU_ON_EXISTS` supplies the `analyze` existing-result policy when
+`--on-existing` is absent. The `view` shortcut instead defaults to `skip` unless
+`--on-existing` is explicit. Legacy `FOUNDRY_ENDPOINT` values are not an alias for
 `CU_ENDPOINT` in service-command configuration. Infrastructure choices are
 generated from flags into Bicep parameters and azd environment config; see
 [provisioning settings](provisioning.md#generated-post-provision-behavior).
@@ -1000,7 +1046,8 @@ or process scope inputs.
 | `CU_DEFAULT_ANALYZER` | Analysis default; `prebuilt-layout` when no override is configured. |
 | `CU_API_KEY` | Optional process-only resource key for CU data-plane requests; unset means Entra ID. Always redacted. |
 | `CU_EXTRA_HEADERS` | [Extra CU request headers](#send-extra-cu-request-headers) as a JSON object of string values; unset sends no extra headers unless inherited. Do not use secrets. |
-| `CU_ON_EXISTS` | Existing-result policy: `error` (default), `skip`, or `reanalyze`; `--on-existing` takes precedence. |
+| `CU_ON_EXISTS` | `analyze` existing-result policy: `error` (default), `skip`, or `reanalyze`; `--on-existing` takes precedence. The `view` shortcut defaults to `skip` instead. |
+| `CU_POLLING_MS` | [Async polling interval](#tune-async-polling) for `analyze` and `view` when the service sends no retry-after header: 50-60000 milliseconds, default `200`; `--polling-ms` takes precedence. |
 | `AZD_ENVIRONMENT` | Project-environment selection; `--environment` takes precedence. |
 | `AZURE_TENANT_ID` | Entra user-access tenant; not looked up in API-key mode. |
 | `AZURE_SUBSCRIPTION_ID` | Azure resource scope and Entra tenant lookup. |
@@ -1020,6 +1067,7 @@ explicit flags take precedence over the SDK environment defaults:
 | Command | Purpose |
 | --- | --- |
 | `azd ai cu analyze` | Analyze local files, directories, or HTTPS URLs. |
+| `azd ai cu-pr view` | Analyze or reopen one local file in the Viewer. |
 | `azd ai cu analyzer` | List, show, create, copy, delete, validate, and test analyzers. |
 | `azd ai cu analyzer schema create` | Generate an offline starter or suggest fields from a sample. |
 | `azd ai cu defaults` | Read or configure model-to-deployment defaults. |

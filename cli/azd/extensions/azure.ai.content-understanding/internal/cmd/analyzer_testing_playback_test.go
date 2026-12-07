@@ -104,7 +104,7 @@ func TestRecordedAnalyzerFieldReport(t *testing.T) {
 						start := time.Now()
 						runErr := root.ExecuteContext(t.Context())
 						require.NoError(t, transport.complete())
-						assert.Equal(t, 43*time.Second, time.Since(start), "all 43 Running polls retain their intervals")
+						assert.Equal(t, 43*cuclient.DefaultPollInterval, time.Since(start), "all 43 Running polls retain their intervals")
 						if test.failed {
 							require.ErrorContains(t, runErr, "1 analyzer test sample(s) failed")
 							failure, err := json.Marshal(map[string]any{

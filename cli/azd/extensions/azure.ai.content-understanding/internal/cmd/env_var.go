@@ -56,9 +56,14 @@ var environmentVariables = []environmentVariableSpec{
 		Scope: "CU service requests only", Precedence: "process > azd environment > shared cu and cu-pr user config",
 	},
 	{
-		Name: "CU_ON_EXISTS", Description: "Policy for analysis output files that already exist.",
+		Name: "CU_ON_EXISTS", Description: "Policy for analysis output files that already exist; view defaults to skip.",
 		Values: "error, skip, or reanalyze", Default: "error",
 		Scope: "analyze", Precedence: "--on-existing > process",
+	},
+	{
+		Name: "CU_POLLING_MS", Description: "Async analysis polling interval when the service sends no retry-after header.",
+		Values: "integer milliseconds from 50 to 60000", Default: "200",
+		Scope: "analyze and view", Precedence: "--polling-ms > process",
 	},
 	{
 		Name: "CU_DISABLE_AUTO_CONFIG", Description: "Skip automatic CU configuration after provisioning, not model setup.",

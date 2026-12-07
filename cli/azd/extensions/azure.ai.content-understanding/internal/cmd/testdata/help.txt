@@ -14,6 +14,7 @@ Available Commands
   env-var  : Discover supported environment variables and inspect set values
   infra    : Generate infrastructure and complete azd-managed provisioning
   version  : Display the extension version
+  view     : Analyze and view one local file
 
 Flags
   -v, --version : version for cu

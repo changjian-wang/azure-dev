@@ -12,6 +12,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"azure.ai.content-understanding/internal/cuclient"
 	"azure.ai.content-understanding/internal/testutil"
 
 	"github.com/stretchr/testify/assert"
@@ -25,7 +26,7 @@ var recordedTemplateCases = []struct {
 	interactions                 int
 	wait                         time.Duration
 }{
-	{"extraction", "extraction", "template_analyzer", "cu_cli_tmpl_analyzer_v1", 5, 2 * time.Second},
+	{"extraction", "extraction", "template_analyzer", "cu_cli_tmpl_analyzer_v1", 5, 2 * cuclient.DefaultPollInterval},
 	{"classifier-routing", "classification", "classifier_route", "cu_cli_tmpl_classifier_v1", 3, 0},
 }
 
@@ -153,7 +154,7 @@ func TestRecordedTemplateClassifierLifecycle(t *testing.T) {
 							require.NoError(t, err)
 							require.NoError(t, os.WriteFile(routePath, routeDefinition, 0o600))
 							resources = append([]resource{
-								{recordedRouteID, "route_target", routePath, routeDefinition, 6, 3 * time.Second},
+								{recordedRouteID, "route_target", routePath, routeDefinition, 6, 3 * cuclient.DefaultPollInterval},
 							}, resources...)
 						}
 						for _, item := range resources {

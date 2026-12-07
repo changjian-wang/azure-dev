@@ -176,3 +176,52 @@ func TestCUTimingReportsPollWaitWhenCancelledBeforeFirstPoll(t *testing.T) {
 		}}, got)
 	})
 }
+
+func TestAsyncPollingUsesSubsecondIntervalUnlessServiceSendsRetryAfter(t *testing.T) {
+	for _, test := range []struct {
+		name     string
+		interval time.Duration
+		header   string
+		want     time.Duration
+	}{
+		{name: "default", want: DefaultPollInterval},
+		{name: "configured", interval: 75 * time.Millisecond, want: 75 * time.Millisecond},
+		{name: "retry-after-ms", header: "Retry-After-Ms", want: 350 * time.Millisecond},
+		{name: "x-ms-retry-after-ms", header: "X-Ms-Retry-After-Ms", want: 350 * time.Millisecond},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				const version = "2027-01-01"
+				bodies := []string{`{"id":"op1","status":"NotStarted"}`, `{"id":"op1","status":"Running"}`,
+					completedAnalysis(version, AnalysisModeAsync)}
+				var sent []time.Time
+				client, err := NewRESTTransportWithKeyCredential("https://resource.test",
+					azcore.NewKeyCredential("fixture-key"), &TransportOptions{
+						APIVersion: version, PollInterval: test.interval,
+						Transport: transportFunc(func(*http.Request) (*http.Response, error) {
+							sent = append(sent, time.Now())
+							status := http.StatusOK
+							if len(sent) == 1 {
+								status = http.StatusAccepted
+							}
+							resp := response(status, bodies[len(sent)-1])
+							if len(sent) == 1 {
+								resp.Header.Set("Operation-Location",
+									"https://resource.test/contentunderstanding/analyzerResults/op1")
+							} else if test.header != "" {
+								resp.Header.Set(test.header, "350")
+							}
+							return resp, nil
+						}),
+					})
+				require.NoError(t, err)
+				_, err = client.Analyze(t.Context(), AnalyzeRequest{
+					AnalyzerID: "prebuilt-layout", Mode: AnalysisModeAsync, Input: Input{URL: "https://input.test/a"},
+				})
+				require.NoError(t, err)
+				require.Len(t, sent, 3)
+				assert.Equal(t, test.want, sent[2].Sub(sent[1]))
+			})
+		})
+	}
+}

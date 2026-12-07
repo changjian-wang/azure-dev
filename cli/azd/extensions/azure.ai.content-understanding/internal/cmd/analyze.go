@@ -10,6 +10,9 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strconv"
+	"strings"
+	"time"
 
 	"azure.ai.content-understanding/internal/analysis"
 	"azure.ai.content-understanding/internal/config"
@@ -30,6 +33,7 @@ type analyzeOptions struct {
 	output      analysis.OutputOptions
 	pattern     string
 	concurrency int
+	pollingMS   int
 	inline      bool
 	reuse       bool
 	usage       bool
@@ -41,9 +45,13 @@ type analyzeOptions struct {
 }
 
 func newAnalyzeCommand(
-	extCtx *azdext.ExtensionContext, open sessionFactory, openViewer viewerFactory,
+	extCtx *azdext.ExtensionContext, open sessionFactory, openViewer viewerFactory, viewShortcut bool,
 ) *cobra.Command {
 	options := &analyzeOptions{}
+	existingDefault, outputDefault := "", ""
+	if viewShortcut {
+		existingDefault, outputDefault = "skip", "json"
+	}
 	cmd := &cobra.Command{
 		Use: "analyze [INPUTS...]", Short: "Analyze local files, directories, or HTTPS URLs",
 		Long: "Analyze local files, directories, or HTTPS URLs using Microsoft Entra authentication.\n\n" +
@@ -112,23 +120,27 @@ func newAnalyzeCommand(
 	flags.BoolVar(&options.reuse, "reuse", false, "Request best-effort service-side reuse of previous analysis (async only)")
 	flags.BoolVar(&options.usage, "usage", false,
 		"Include usage in Markdown front matter, JSON output, summaries, and reports")
-	flags.BoolVar(&options.timing, "time", false, timingHelp)
+	flags.BoolVar(&options.timing, "time", viewShortcut, timingHelp)
 	flags.BoolVarP(&options.pretty, "pretty", "p", true,
 		"Pretty-print terminal output; false keeps original content; do not specify when saving results")
 	flags.StringVar(&options.output.File, "output-file", "", "Save one result to this file")
 	flags.StringVarP(&options.output.Directory, "output-dir", "d", "", "Save source-relative result files in this directory")
-	flags.StringVar(&options.output.Existing, "on-existing", "",
+	flags.StringVar(&options.output.Existing, "on-existing", existingDefault,
 		"Existing results: error, skip, reanalyze (default: CU_ON_EXISTS or error)")
 	flags.BoolVar(&options.dryRun, "dry-run", false,
 		"Plan without analyzing, prompting, creating directories, or writing files")
 	flags.BoolVarP(&options.yes, "yes", "y", false, "Confirm batches larger than 50 inputs without prompting")
 	flags.StringVar(&options.output.Report, "report-file", "", "Save a new cu-cli/analyze-report/v1 report; never overwrite")
 	flags.IntVarP(&options.concurrency, "concurrency", "j", 4, "Concurrent analyses (1-32)")
-	flags.BoolVar(&options.view, "view", false,
+	flags.IntVar(&options.pollingMS, "polling-ms", 0, fmt.Sprintf(
+		"Async polling interval in milliseconds (%d-%d) without a service retry-after header (default: CU_POLLING_MS or %d)",
+		minPollingMS, maxPollingMS, cuclient.DefaultPollInterval.Milliseconds()))
+	flags.BoolVar(&options.view, "view", viewShortcut,
 		"View results for one local file, with preview when supported; keep the viewer running until Ctrl+C")
 	return azdext.RegisterFlagOptions(cmd, azdext.FlagOptions{
 		Name: "output", AllowedValues: []string{"default", "markdown", "json"},
-		Usage: "Result format: default or markdown (YAML front matter and Markdown), json (complete response)",
+		Default: outputDefault,
+		Usage:   "Result format: default or markdown (YAML front matter and Markdown), json (complete response)",
 	})
 }
 
@@ -190,13 +202,18 @@ func runAnalyzeCommand(
 	if cmd.Flags().Changed("pattern") {
 		options.input.Pattern = &options.pattern
 	}
-	if !cmd.Flags().Changed("on-existing") {
+	if !cmd.Flags().Changed("on-existing") && options.output.Existing == "" {
 		var found bool
 		options.output.Existing, found = os.LookupEnv("CU_ON_EXISTS")
 		if !found {
 			options.output.Existing = "error"
 		}
 	}
+	pollInterval, err := analyzePollInterval(cmd.Flags().Changed("polling-ms"), options.pollingMS, os.LookupEnv)
+	if err != nil {
+		return err
+	}
+	options.service.PollInterval = pollInterval
 	discover := analysis.Discover
 	if options.view {
 		discover = discoverViewerInput
@@ -279,7 +296,12 @@ func runAnalyzeCommand(
 		}
 	}
 	timingCtx, flushTiming := collectCUTiming(ctx, cmd.ErrOrStderr(), options.timing)
-	execution, err := executeAnalysis(timingCtx, cmd.OutOrStdout(), extCtx.OutputFormat,
+	progressWriter, progressFormat := cmd.OutOrStdout(), extCtx.OutputFormat
+	if view != nil {
+		// Viewer runs print status to stderr, so progress there cannot corrupt structured stdout.
+		progressWriter, progressFormat = cmd.ErrOrStderr(), "default"
+	}
+	execution, err := executeAnalysis(timingCtx, progressWriter, progressFormat,
 		func(ctx context.Context, progress func(int, analysis.Input, bool) error) (analysis.Execution, error) {
 			return analysis.Execute(ctx, session.client, plan, analysis.RunOptions{
 				Analyzer: session.analyzer, Mode: mode, Concurrency: options.concurrency, Usage: options.usage,
@@ -374,4 +396,28 @@ func writeAnalyzeJSON(cmd *cobra.Command, result any, pretty bool) error {
 		useColor = azdext.IsInteractiveTerminal(file) && !color.NoColor
 	}
 	return preview.RenderJSON(cmd.Context(), cmd.OutOrStdout(), data, useColor)
+}
+
+const minPollingMS, maxPollingMS = 50, 60000
+
+func analyzePollInterval(changed bool, flag int, lookup func(string) (string, bool)) (time.Duration, error) {
+	value, source := flag, "--polling-ms"
+	if !changed {
+		raw, found := lookup("CU_POLLING_MS")
+		if !found {
+			return cuclient.DefaultPollInterval, nil
+		}
+		parsed, err := strconv.Atoi(strings.TrimSpace(raw))
+		if err != nil {
+			parsed = -1
+		}
+		value, source = parsed, "CU_POLLING_MS"
+	}
+	if value < minPollingMS || value > maxPollingMS {
+		return 0, commandError("invalid_polling_interval",
+			fmt.Sprintf("%s must be an integer from %d to %d milliseconds.", source, minPollingMS, maxPollingMS),
+			fmt.Sprintf("Use --polling-ms or CU_POLLING_MS with a value such as %d.",
+				cuclient.DefaultPollInterval.Milliseconds()))
+	}
+	return time.Duration(value) * time.Millisecond, nil
 }

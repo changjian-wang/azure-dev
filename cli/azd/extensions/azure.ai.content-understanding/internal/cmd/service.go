@@ -99,6 +99,7 @@ func (r *runtimeContext) authentication() string {
 func (r *runtimeContext) serviceClient(endpoint string, notice func() error) (*cuclient.RESTTransport, error) {
 	options := &cuclient.TransportOptions{
 		APIVersion: r.Config.APIVersion, Version: Version, ExtraHeaders: r.Config.ExtraHeaders, ExtraHeadersNotice: notice,
+		PollInterval: r.Config.PollInterval,
 	}
 	if r.Config.APIKey == "" {
 		return cuclient.NewRESTTransport(endpoint, r.Credential, options)

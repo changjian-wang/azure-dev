@@ -230,7 +230,7 @@ func TestRecordedSchemaSuggestion(t *testing.T) {
 						start := time.Now()
 						require.NoError(t, root.ExecuteContext(t.Context()))
 						require.NoError(t, transport.complete())
-						assert.Equal(t, 49*time.Second, time.Since(start), "all 49 Running polls retain their intervals")
+						assert.Equal(t, 49*cuclient.DefaultPollInterval, time.Since(start), "all 49 Running polls retain their intervals")
 						// #nosec G304 -- Reads only this test's private temporary schema output.
 						body, err := os.ReadFile(output)
 						require.NoError(t, err)

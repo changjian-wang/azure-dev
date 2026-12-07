@@ -14,6 +14,9 @@ import (
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/policy"
 )
 
+// DefaultPollInterval is the LRO polling delay when the service sends no retry-after header.
+const DefaultPollInterval = 200 * time.Millisecond
+
 const cognitiveServicesScope = "https://cognitiveservices.azure.com/.default"
 
 // APIVersionChoices describes accepted values for CLI help and diagnostics.
@@ -32,6 +35,8 @@ type TransportOptions struct {
 	ExtraHeadersNotice func() error
 	// RequestTimeout bounds each attempt, including reading its response body.
 	RequestTimeout time.Duration
+	// PollInterval is the LRO polling delay when the service sends no retry-after header; zero uses the default.
+	PollInterval time.Duration
 	// Transport is an optional trusted transport for tests or repository-approved networking.
 	// An injected transport controls credential delivery and permits custom endpoint hosts and ports.
 	Transport policy.Transporter
@@ -93,6 +98,12 @@ func normalizeOptions(options *TransportOptions) (TransportOptions, error) {
 	}
 	if result.RequestTimeout == 0 {
 		result.RequestTimeout = 2 * time.Minute
+	}
+	if result.PollInterval < 0 {
+		return result, validationError("invalid_poll_interval", "The polling interval must not be negative.")
+	}
+	if result.PollInterval == 0 {
+		result.PollInterval = DefaultPollInterval
 	}
 	if result.Version == "" {
 		result.Version = "dev"

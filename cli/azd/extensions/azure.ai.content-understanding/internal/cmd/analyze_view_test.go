@@ -13,7 +13,9 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
+	"time"
 
 	"azure.ai.content-understanding/internal/analysis"
 	"azure.ai.content-understanding/internal/cuclient"
@@ -22,6 +24,7 @@ import (
 	"azure.ai.content-understanding/internal/viewer"
 
 	"github.com/azure/azure-dev/cli/azd/pkg/azdext"
+	"github.com/azure/azure-dev/cli/azd/pkg/extensions"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -69,13 +72,270 @@ func (v *fakeAnalyzeViewer) Close() error {
 func (f *analyzeFixture) executeWithViewer(
 	ctx context.Context, openViewer viewerFactory, args ...string,
 ) (string, string, error) {
+	return f.executeNamedWithViewer(ctx, "analyze", openViewer, args...)
+}
+
+func (f *analyzeFixture) executeNamedWithViewer(
+	ctx context.Context, name string, openViewer viewerFactory, args ...string,
+) (string, string, error) {
 	root := f.rootWithViewer(openViewer)
 	var stdout, stderr bytes.Buffer
 	root.SetOut(&stdout)
 	root.SetErr(&stderr)
-	root.SetArgs(append([]string{"analyze"}, args...))
+	root.SetArgs(append([]string{name}, args...))
 	err := root.ExecuteContext(ctx)
 	return stdout.String(), stderr.String(), err
+}
+
+func TestViewShortcutDefaultsAndOverrides(t *testing.T) {
+	for _, test := range []struct {
+		name         string
+		fileFlag     bool
+		relative     bool
+		format       string
+		customOutput bool
+		extraOptions bool
+	}{
+		{name: "positional"},
+		{name: "file flag and other options", fileFlag: true, extraOptions: true},
+		{name: "relative path", relative: true},
+		{name: "explicit markdown", format: "markdown"},
+		{name: "explicit default format", format: "default"},
+		{name: "custom output", format: "json", customOutput: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			f := newAnalyzeFixture(t)
+			view := &fakeAnalyzeViewer{}
+			directory := testutil.TempDir(t)
+			physicalInput := filepath.Join(directory, "invoice with spaces.pdf")
+			require.NoError(t, os.WriteFile(physicalInput, []byte("%PDF-1.7\n"), 0o600))
+			input := physicalInput
+			if test.relative {
+				t.Chdir(directory)
+				input = "invoice with spaces.pdf"
+			}
+			output := input + ".result.json"
+			args := []string{input}
+			if test.fileFlag {
+				args = []string{"--file", input}
+			}
+			if test.format != "" {
+				args = append(args, "-o", test.format)
+			}
+			if test.customOutput {
+				output = filepath.Join(directory, "custom-result.json")
+				args = append(args, "--output-file", output)
+			}
+			if test.extraOptions {
+				args = append(args, "--analyzer", "custom_invoice", "--api-version", "2027-01-01",
+					"--reuse", "--usage", "--view=true", "--no-prompt")
+			}
+			var request cuclient.AnalyzeRequest
+			f.client.call = func(_ context.Context, actual cuclient.AnalyzeRequest) (cuclient.AnalyzeResponse, error) {
+				request = actual
+				return cuclient.AnalyzeResponse{JSON: json.RawMessage(analyzeEnvelope)}, nil
+			}
+			stdout, stderr, err := f.executeNamedWithViewer(t.Context(), "view", view.prepare, args...)
+			require.NoError(t, err)
+			var records []analysis.Record
+			require.NoError(t, json.Unmarshal([]byte(stdout), &records))
+			require.Len(t, records, 1)
+			require.NotNil(t, records[0].Output)
+			assert.Equal(t, output, *records[0].Output)
+			assert.Equal(t, "succeeded", records[0].Status)
+			assert.Contains(t, stderr, "Viewer status.")
+			assert.EqualValues(t, 1, f.client.calls.Load())
+			assert.Equal(t, 1, f.opens)
+			assert.Equal(t, 1, view.prepares)
+			assert.Equal(t, 1, view.shows)
+			assert.Equal(t, 1, view.closes)
+			assert.Equal(t, physicalInput, view.input.Path)
+			assert.JSONEq(t, analyzeEnvelope, string(view.response))
+			if test.extraOptions {
+				assert.Equal(t, "custom_invoice", request.AnalyzerID)
+				assert.Equal(t, "2027-01-01", f.options.APIVersion)
+				assert.True(t, request.Reuse)
+			}
+			// #nosec G304 -- Reads only the result created in this test's private directory.
+			body, err := os.ReadFile(output)
+			require.NoError(t, err)
+			if test.format == "" || test.format == "json" {
+				assert.JSONEq(t, analyzeEnvelope, string(body))
+			} else {
+				assert.Contains(t, string(body), "Picture")
+				assert.False(t, json.Valid(body))
+			}
+			if test.customOutput {
+				require.NoFileExists(t, input+".result.json")
+			}
+		})
+	}
+}
+
+func TestViewShortcutExistingResultPolicy(t *testing.T) {
+	const saved = `{"status":"Succeeded","result":{"analyzerId":"prebuilt-invoice","apiVersion":"2027-01-01",` +
+		`"contents":[{"kind":"document","markdown":"Saved"}]}}`
+	for _, test := range []struct {
+		name         string
+		flags        []string
+		customOutput bool
+		invalidSaved bool
+		calls        int32
+		wantErr      string
+	}{
+		{name: "default skip overrides environment"},
+		{name: "explicit skip", flags: []string{"--on-existing", "skip"}},
+		{name: "custom output skips", customOutput: true},
+		{name: "explicit error", flags: []string{"--on-existing", "error"}, wantErr: "already exists"},
+		{name: "explicit reanalysis", flags: []string{"--on-existing", "reanalyze"}, calls: 1},
+		{name: "invalid saved result", invalidSaved: true, wantErr: "not a complete successful analysis"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			f := newAnalyzeFixture(t)
+			t.Setenv("CU_ON_EXISTS", "reanalyze")
+			t.Setenv("AZD_CONFIG_DIR", testutil.TempDir(t))
+			view := &fakeAnalyzeViewer{}
+			directory := testutil.TempDir(t)
+			input := filepath.Join(directory, "invoice.pdf")
+			require.NoError(t, os.WriteFile(input, []byte("%PDF-1.7\n"), 0o600))
+			output := input + ".result.json"
+			args := append([]string{input}, test.flags...)
+			if test.customOutput {
+				output = filepath.Join(directory, "custom.json")
+				args = append(args, "--output-file", output)
+			}
+			original := saved
+			if test.invalidSaved {
+				original = "not a JSON result"
+			}
+			require.NoError(t, os.WriteFile(output, []byte(original), 0o600))
+			stdout, stderr, err := f.executeNamedWithViewer(t.Context(), "view", view.prepare, args...)
+			if test.wantErr != "" {
+				require.ErrorContains(t, err, test.wantErr)
+				assert.Empty(t, stdout)
+				assert.Empty(t, stderr)
+				assert.Zero(t, view.prepares)
+			} else {
+				require.NoError(t, err)
+				assert.Contains(t, stderr, "Viewer status.")
+				assert.Equal(t, 1, view.shows)
+				assert.Equal(t, 1, view.closes)
+				if test.calls == 0 {
+					assert.Contains(t, stdout, `"status": "skipped"`)
+					assert.Equal(t, saved, string(view.response))
+				} else {
+					assert.Contains(t, stdout, `"status": "succeeded"`)
+					assert.JSONEq(t, analyzeEnvelope, string(view.response))
+				}
+			}
+			assert.Equal(t, test.calls, f.client.calls.Load())
+			assert.Equal(t, int(test.calls), f.opens)
+			// #nosec G304 -- Reads only the result created in this test's private directory.
+			body, err := os.ReadFile(output)
+			require.NoError(t, err)
+			if test.calls == 0 {
+				assert.Equal(t, original, string(body))
+			} else {
+				assert.JSONEq(t, analyzeEnvelope, string(body))
+			}
+			if test.customOutput {
+				require.NoFileExists(t, input+".result.json")
+			}
+		})
+	}
+}
+
+func TestViewShortcutRejectsUnsupportedOptionsBeforeService(t *testing.T) {
+	directory := testutil.TempDir(t)
+	input := filepath.Join(directory, "invoice.pdf")
+	other := filepath.Join(directory, "other.pdf")
+	require.NoError(t, os.WriteFile(input, []byte("%PDF-1.7\n"), 0o600))
+	require.NoError(t, os.WriteFile(other, []byte("%PDF-1.7\n"), 0o600))
+	for _, test := range []struct {
+		name    string
+		args    []string
+		wantErr string
+	}{
+		{name: "no input"},
+		{name: "multiple inputs", args: []string{input, other}},
+		{name: "multiple file flags", args: []string{"--file", input, "--file", other}},
+		{name: "directory", args: []string{directory}},
+		{name: "source", args: []string{"--source", directory}},
+		{name: "URL", args: []string{"--url", "https://example.com/input.pdf"}},
+		{name: "pattern", args: []string{input, "--pattern", "*.pdf"}},
+		{name: "recursive", args: []string{input, "--recursive"}},
+		{name: "disable viewer", args: []string{input, "--view=false"}, wantErr: "--view=false"},
+		{name: "dry run", args: []string{input, "--dry-run"}, wantErr: "--dry-run"},
+		{name: "pretty", args: []string{input, "--pretty=false"}, wantErr: "--pretty"},
+		{name: "output directory", args: []string{input, "--output-dir", directory}, wantErr: "--output-file"},
+		{name: "empty output file", args: []string{input, "--output-file="}},
+		{name: "empty existing policy", args: []string{input, "--on-existing="}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			f := newAnalyzeFixture(t)
+			view := &fakeAnalyzeViewer{}
+			stdout, stderr, err := f.executeNamedWithViewer(t.Context(), "view", view.prepare, test.args...)
+			require.Error(t, err)
+			if test.wantErr != "" {
+				assert.ErrorContains(t, err, test.wantErr)
+			}
+			assert.Empty(t, stdout)
+			assert.Empty(t, stderr)
+			assert.Zero(t, f.opens)
+			assert.Zero(t, f.client.calls.Load())
+			assert.Zero(t, view.prepares)
+			require.NoFileExists(t, input+".result.json")
+		})
+	}
+}
+
+func TestViewShortcutUsesTheSpecifiedSymlinkPath(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("creating symlinks may require additional Windows privileges")
+	}
+	f := newAnalyzeFixture(t)
+	view := &fakeAnalyzeViewer{}
+	directory := testutil.TempDir(t)
+	input := filepath.Join(directory, "original.pdf")
+	link := filepath.Join(directory, "linked.pdf")
+	require.NoError(t, os.WriteFile(input, []byte("%PDF-1.7\n"), 0o600))
+	require.NoError(t, os.Symlink(input, link))
+	_, _, err := f.executeNamedWithViewer(t.Context(), "view", view.prepare, link)
+	require.NoError(t, err)
+	require.FileExists(t, link+".result.json")
+	require.NoFileExists(t, input+".result.json")
+	assert.Equal(t, input, view.input.Path)
+}
+
+func TestViewShortcutHelpAndMetadata(t *testing.T) {
+	setHelpColor(t, false)
+	help, stderr, err := executeRoot(t, "view", "--help")
+	require.NoError(t, err)
+	assert.Empty(t, stderr)
+	assert.Contains(t, help, "view [FILE]")
+	assert.Contains(t, help, "<FILE>.result.json")
+	assert.Contains(t, help, `(default "json")`)
+	assert.Contains(t, help, `(default "skip")`)
+	assert.Regexp(t, `(?m)--time\s+: Print CU service-call timing to stderr \(default true\)`, help)
+	assert.Contains(t, help, "--view=false is not supported")
+
+	stdout, stderr, err := executeRoot(t, "metadata")
+	require.NoError(t, err)
+	assert.Empty(t, stderr)
+	var metadata extensions.ExtensionCommandMetadata
+	require.NoError(t, json.Unmarshal([]byte(stdout), &metadata))
+	command := extensions.ResolveCommand(&metadata, []string{"view", "--file", "invoice.pdf"})
+	require.NotNil(t, command)
+	require.NotNil(t, command.Launch)
+	assert.True(t, command.Launch.NoAzdEnvironment)
+	flags := map[string]extensions.Flag{}
+	for _, flag := range command.Flags {
+		flags[flag.Name] = flag
+	}
+	assert.Equal(t, "json", flags["output"].Default)
+	assert.Equal(t, "skip", flags["on-existing"].Default)
+	assert.Equal(t, "true", flags["time"].Default)
+	assert.Equal(t, "true", flags["view"].Default)
 }
 
 func TestAnalyzeViewUsesOneCompleteResponseWithoutChangingOutput(t *testing.T) {
@@ -363,6 +623,43 @@ func TestAnalyzeViewClosesOnFailuresAndRetainsCompletedResults(t *testing.T) {
 			} else if stage != "close" {
 				assert.Empty(t, stderr)
 			}
+		})
+	}
+}
+
+func TestAnalyzePollingIntervalPrecedenceAndValidation(t *testing.T) {
+	for _, test := range []struct {
+		name, env string
+		args      []string
+		want      time.Duration
+		err       string
+	}{
+		{name: "default", want: cuclient.DefaultPollInterval},
+		{name: "environment", env: "750", want: 750 * time.Millisecond},
+		{name: "flag overrides environment", env: "750", args: []string{"--polling-ms", "1000"}, want: time.Second},
+		{name: "invalid environment", env: "fast", err: "CU_POLLING_MS must be an integer from 50 to 60000"},
+		{name: "flag below range", args: []string{"--polling-ms", "10"}, err: "--polling-ms must be an integer"},
+		{name: "flag above range", args: []string{"--polling-ms", "60001"}, err: "--polling-ms must be an integer"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			if test.env != "" {
+				t.Setenv("CU_POLLING_MS", test.env)
+			} else {
+				t.Setenv("CU_POLLING_MS", "")
+				require.NoError(t, os.Unsetenv("CU_POLLING_MS"))
+			}
+			f := newAnalyzeFixture(t)
+			input := filepath.Join(testutil.TempDir(t), "invoice.pdf")
+			require.NoError(t, os.WriteFile(input, []byte("%PDF-1.7\n"), 0o600))
+			args := append([]string{input}, test.args...)
+			_, _, err := f.executeNamedWithViewer(t.Context(), "view", (&fakeAnalyzeViewer{}).prepare, args...)
+			if test.err != "" {
+				require.ErrorContains(t, err, test.err)
+				assert.Equal(t, 0, f.opens)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, test.want, f.options.PollInterval)
 		})
 	}
 }

@@ -5,6 +5,8 @@ package cuclient
 
 import (
 	"context"
+	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/runtime"
@@ -119,7 +121,8 @@ func pollOperation[T any](
 			scope.report(timing)
 		}()
 	}
-	poller, err := begin(ctx)
+	var initial *http.Response
+	poller, err := begin(runtime.WithCaptureResponse(ctx, &initial))
 	if err != nil {
 		var zero T
 		return zero, err
@@ -127,5 +130,57 @@ func pollOperation[T any](
 	if clock != nil {
 		clock.polling = !poller.Done()
 	}
-	return poller.PollUntilDone(ctx, &runtime.PollUntilDoneOptions{Frequency: interval})
+	return pollUntilDone(ctx, poller, initial, interval)
+}
+
+// pollUntilDone mirrors Poller.PollUntilDone, which rejects intervals shorter than one second.
+func pollUntilDone[T any](
+	ctx context.Context, poller *runtime.Poller[T], initial *http.Response, interval time.Duration,
+) (T, error) {
+	var zero T
+	if delay := pollRetryAfter(initial, time.Now()); delay > 0 && !poller.Done() {
+		if err := sleep(ctx, delay); err != nil {
+			return zero, err
+		}
+	}
+	for {
+		response, err := poller.Poll(ctx)
+		if err != nil {
+			return zero, err
+		}
+		if poller.Done() {
+			return poller.Result(ctx)
+		}
+		delay := pollRetryAfter(response, time.Now())
+		if delay <= 0 {
+			delay = interval
+		}
+		if err := sleep(ctx, delay); err != nil {
+			return zero, err
+		}
+	}
+}
+
+// pollRetryAfter reads retry-after-ms, x-ms-retry-after-ms, then Retry-After, like azcore.
+func pollRetryAfter(response *http.Response, now time.Time) time.Duration {
+	if response == nil {
+		return 0
+	}
+	for _, name := range []string{"Retry-After-Ms", "X-Ms-Retry-After-Ms"} {
+		if ms, err := strconv.ParseInt(response.Header.Get(name), 10, 64); err == nil && ms > 0 {
+			return time.Duration(min(ms, 86400000)) * time.Millisecond
+		}
+	}
+	return retryAfter(response.Header.Get("Retry-After"), now)
+}
+
+func sleep(ctx context.Context, delay time.Duration) error {
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+	select {
+	case <-timer.C:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
