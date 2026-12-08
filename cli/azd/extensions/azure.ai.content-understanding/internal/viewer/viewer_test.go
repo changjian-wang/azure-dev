@@ -14,10 +14,12 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
+	"azure.ai.content-understanding/internal/cuclient"
 	"azure.ai.content-understanding/internal/exterrors"
 
 	"github.com/azure/azure-dev/cli/azd/pkg/azdext"
@@ -199,6 +201,69 @@ func TestViewerSessionServesOnlyItsResourcesAndStops(t *testing.T) {
 	_, err = session.source.Stat()
 	require.Error(t, err)
 	require.NoError(t, session.Close())
+}
+
+func TestAnalyzerDefinitionIsFetchedOnlyFromItsSessionAndContent(t *testing.T) {
+	var output bytes.Buffer
+	session := testSession(t, &output)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	const raw = `{"status":"Succeeded","result":{"apiVersion":"2027-01-01","analyzerId":"saved-analyzer","contents":[` +
+		`{"kind":"document"},{"kind":"document","analyzerId":"member-analyzer"},{"kind":"document","analyzerId":"removed-analyzer"}]}}`
+	const definition = `{"description":"Complete analyzer definition","fieldSchema":{"fields":{}},"number":9007199254740993}`
+	calls := make(chan analyzerDefinitionTarget, 10)
+	session.SetAnalyzerDefinitionLoader("default-analyzer", "2025-11-01",
+		func(ctx context.Context, id, version string) (json.RawMessage, error) {
+			calls <- analyzerDefinitionTarget{id: id, version: version}
+			if _, ok := ctx.Deadline(); !ok {
+				return nil, errors.New("the analyzer lookup has no deadline")
+			}
+			if id == "removed-analyzer" {
+				return nil, &cuclient.Error{Kind: cuclient.ErrorNotFound, StatusCode: http.StatusNotFound,
+					Message: "https://private-user:private-password@host.example/analyzers?sig=private-signature"}
+			}
+			return json.RawMessage(definition), nil
+		})
+	session.open = func(_ context.Context, address string, _ io.Writer) error {
+		transport := &http.Transport{}
+		defer transport.CloseIdleConnections()
+		client := &http.Client{Transport: transport, Timeout: 5 * time.Second}
+		response, body := viewerRequest(t, client, http.MethodGet, address+"session.json", nil)
+		require.Equal(t, http.StatusOK, response.StatusCode)
+		assert.Contains(t, string(body), `"schemaUrl":"./schema/"`)
+		for _, request := range []struct {
+			method, path string
+			headers      map[string]string
+			status       int
+		}{
+			{http.MethodHead, "schema/0", nil, http.StatusMethodNotAllowed},
+			{http.MethodPost, "schema/1", nil, http.StatusMethodNotAllowed},
+			{http.MethodGet, "schema/9", nil, http.StatusNotFound},
+			{http.MethodGet, "schema/0?analyzer=override", nil, http.StatusNotFound},
+			{http.MethodGet, "schema/1", map[string]string{"Origin": "https://untrusted.example"}, http.StatusForbidden},
+		} {
+			response, _ = viewerRequest(t, client, request.method, address+request.path, request.headers)
+			assert.Equal(t, request.status, response.StatusCode, request.path)
+		}
+		require.Empty(t, calls)
+		for index, id := range []string{"saved-analyzer", "member-analyzer"} {
+			response, body = viewerRequest(t, client, http.MethodGet, address+"schema/"+strconv.Itoa(index), nil)
+			require.Equal(t, http.StatusOK, response.StatusCode)
+			assert.Equal(t, "application/json; charset=utf-8", response.Header.Get("Content-Type"))
+			assert.Equal(t, "no-store", response.Header.Get("Cache-Control"))
+			assert.Equal(t, definition, string(body))
+			require.Len(t, calls, 1)
+			assert.Equal(t, analyzerDefinitionTarget{id, "2027-01-01"}, <-calls)
+		}
+		response, body = viewerRequest(t, client, http.MethodGet, address+"schema/2", nil)
+		assert.Equal(t, http.StatusNotFound, response.StatusCode)
+		assert.Contains(t, string(body), "configured CU resource")
+		assert.NotContains(t, string(body), "private-")
+		cancel()
+		return nil
+	}
+	require.ErrorIs(t, session.Show(ctx, json.RawMessage(raw), nil), context.Canceled)
+	assert.NotContains(t, output.String(), "private-")
 }
 
 type unreadableAssets struct{}

@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -386,4 +387,39 @@ func TestShowLineBreaksHTTPRejectsInvalidAndForeignWrites(t *testing.T) {
 	assert.Equal(t, "false", request(http.MethodGet, "", "").Body.String())
 	require.Equal(t, http.StatusNoContent, request(http.MethodPut, "true", "").Code)
 	assert.Equal(t, "true", request(http.MethodGet, "", "").Body.String())
+}
+
+func TestThemePreferenceHTTPPersistsOnlyValidOverrides(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.json")
+	var output bytes.Buffer
+	session := testSession(t, &output)
+	session.markdownPreferences = &markdownPreferencesStore{path: path}
+	request := func(method, body, origin string) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequestWithContext(t.Context(), method, session.address+"theme", strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Origin", origin)
+		response := httptest.NewRecorder()
+		session.ServeHTTP(response, req)
+		return response
+	}
+	assert.Equal(t, `"system"`, request(http.MethodGet, "", "").Body.String())
+	require.NoError(t, session.markdownPreferences.save(t.Context(), true))
+	assert.Equal(t, http.StatusForbidden, request(http.MethodPut, `"dark"`, "https://other.example").Code)
+	for _, body := range []string{`null`, `false`, `"auto"`, `"dark" "light"`} {
+		assert.Equal(t, http.StatusBadRequest, request(http.MethodPut, body, "").Code)
+	}
+	assert.Equal(t, `"system"`, request(http.MethodGet, "", "").Body.String())
+	for _, mode := range []string{"dark", "light", "system"} {
+		require.Equal(t, http.StatusNoContent, request(http.MethodPut, strconv.Quote(mode), "").Code)
+		saved, err := (&markdownPreferencesStore{path: path}).loadTheme(t.Context())
+		require.NoError(t, err)
+		assert.Equal(t, mode, saved)
+	}
+	layers, err := loadViewerConfig(path, viewerPreferenceKeys)
+	require.NoError(t, err)
+	assert.NotContains(t, layers[len(layers)-1], themeKey)
+	enabled, err := session.markdownPreferences.load(t.Context())
+	require.NoError(t, err)
+	assert.True(t, enabled)
 }

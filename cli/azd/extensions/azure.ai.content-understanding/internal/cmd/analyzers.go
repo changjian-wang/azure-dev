@@ -209,11 +209,7 @@ func runAnalyzerCommand(
 		}
 		result = raw
 	case "show":
-		analyzer, err := session.client.GetAnalyzer(ctx, name)
-		if err != nil {
-			return err
-		}
-		if result, err = analyzerJSON(analyzer); err != nil {
+		if result, err = getAnalyzerDefinition(ctx, session.client, name); err != nil {
 			return err
 		}
 	case "create":

@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -85,10 +86,12 @@ var fieldOrderConfigKeys = []string{
 	"extension", "installed", extensionidentity.ID(), "Viewer", "fieldOrderByAnalyzer",
 }
 
-// Keep this preference outside extension.installed, which uninstall removes.
-var markdownConfigKeys = append(strings.Split(cuconfig.UserConfigPath(), "."), "Viewer")
+// Keep these preferences outside extension.installed, which uninstall removes.
+var viewerPreferenceKeys = append(strings.Split(cuconfig.UserConfigPath(), "."), "Viewer")
 
 const showLineBreaksKey = "showLineBreaks"
+const themeKey = "theme"
+const systemTheme = "system"
 
 type markdownPreferencesStore struct {
 	path string
@@ -106,7 +109,7 @@ func (s *markdownPreferencesStore) load(ctx context.Context) (bool, error) {
 	if err := ctx.Err(); err != nil {
 		return false, err
 	}
-	layers, err := loadViewerConfig(s.path, markdownConfigKeys)
+	layers, err := loadViewerConfig(s.path, viewerPreferenceKeys)
 	if err != nil {
 		return false, err
 	}
@@ -117,7 +120,7 @@ func (s *markdownPreferencesStore) load(ctx context.Context) (bool, error) {
 }
 
 func (s *markdownPreferencesStore) save(ctx context.Context, enabled bool) error {
-	return updateViewerConfig(ctx, s.path, markdownConfigKeys, func(settings map[string]json.RawMessage) (bool, error) {
+	return updateViewerConfig(ctx, s.path, viewerPreferenceKeys, func(settings map[string]json.RawMessage) (bool, error) {
 		if enabled {
 			settings[showLineBreaksKey] = json.RawMessage("true")
 			return true, nil
@@ -125,6 +128,43 @@ func (s *markdownPreferencesStore) save(ctx context.Context, enabled bool) error
 		_, found := settings[showLineBreaksKey]
 		delete(settings, showLineBreaksKey)
 		return found, nil
+	})
+}
+
+func decodeTheme(raw []byte) (string, error) {
+	var value string
+	if err := json.Unmarshal(raw, &value); err == nil {
+		switch value {
+		case systemTheme, "light", "dark":
+			return value, nil
+		}
+	}
+	return "", errors.New("Viewer theme must be system, light, or dark")
+}
+
+func (s *markdownPreferencesStore) loadTheme(ctx context.Context) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	layers, err := loadViewerConfig(s.path, viewerPreferenceKeys)
+	if err != nil {
+		return "", err
+	}
+	if raw, found := layers[len(layers)-1][themeKey]; found {
+		return decodeTheme(raw)
+	}
+	return systemTheme, nil
+}
+
+func (s *markdownPreferencesStore) saveTheme(ctx context.Context, mode string) error {
+	return updateViewerConfig(ctx, s.path, viewerPreferenceKeys, func(settings map[string]json.RawMessage) (bool, error) {
+		if mode == systemTheme {
+			_, found := settings[themeKey]
+			delete(settings, themeKey)
+			return found, nil
+		}
+		settings[themeKey] = json.RawMessage(strconv.Quote(mode))
+		return true, nil
 	})
 }
 

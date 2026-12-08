@@ -241,7 +241,7 @@ func runAnalyzeCommand(
 	var view analyzeViewer
 	if options.view {
 		if plan.Outputs[0].Skipped {
-			return viewSkippedAnalysis(cmd, extCtx.OutputFormat, plan, options, openViewer)
+			return viewSkippedAnalysis(cmd, extCtx, open, plan, options, openViewer)
 		}
 		view, err = openViewer(ctx, inputs[0], cmd.ErrOrStderr())
 		if err != nil {
@@ -319,6 +319,10 @@ func runAnalyzeCommand(
 		return err
 	}
 	if view != nil {
+		serviceOptions := options.service
+		serviceOptions.Endpoint = session.endpoint
+		view.SetAnalyzerDefinitionLoader(session.analyzer, session.apiVersion,
+			viewerAnalyzerDefinitions(extCtx, open, serviceOptions, cmd.ErrOrStderr(), session))
 		err := view.Show(ctx, execution.Response, fieldOrders)
 		if err != nil && ctx.Err() == nil {
 			_, diagnosticErr := fmt.Fprintln(cmd.ErrOrStderr(),

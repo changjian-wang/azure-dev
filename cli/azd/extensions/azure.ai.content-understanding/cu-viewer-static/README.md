@@ -8,26 +8,32 @@ not served to the browser.
 ## Current source
 
 - Repository: cu-viewer.
-- Source commit: `f4f061ffd312b99071007b0a87a97215a49e989d` on `feature/cu-analyze-view`.
+- Source commit: `ac1969fb2c2393c4cf415d6b965954d0cf64637e` on `feature/cu-analyze-view`.
 - Included changes: The Viewer reads `2027-01-01` document results without dropping support for earlier versions.
   The `contents` button opens a keyboard-accessible file tree with names, icons, and original zero-based indices. Folder groups are not selectable; the active or hovered entry's full path appears below the tree.
   When the selected content has no source preview, its Markdown appears under an orange-on-dark-gray `Source preview unavailable. Showing Markdown.` banner, without the source toolbar or a duplicate Markdown tab. If no Markdown was returned, the banner only reports that the source preview is unavailable. For ZIP sessions the Viewer loads only the preview URL matching the selected content path, when present.
   Markdown retains safe table captions and wraps ordinary tables to the pane width. Tables that do not fit remain horizontally scrollable.
+  Inline LaTeX in prose and table cells renders as MathML in the bundled Markdown worker. Ordinary dollar amounts, escaped dollars, and code remain literal.
   Markdown can show soft line breaks and remembers the preference across Viewer sessions and extension reinstallations. Hover and text selection highlight the corresponding source words without moving the source; the locator pins both sides and only moves the source when needed. Search follows the active match without changing source zoom and expands only the disclosures hiding that match.
+  With the Markdown tab open, hovering the document preview marks the source region and highlights the matching Markdown. The Show line breaks setting selects paragraph or OCR line highlighting in both panes. The current Markdown page scrolls only when its match is outside the visible area; the source, pages, tabs, and pinned selections do not change. Dark mode retains the purple hover palette with stronger contrast.
+  Source settings offers Follow system, Light, and Dark themes. User overrides persist across sessions without changing the rendered document colors.
   When the Markdown locator is visible, Tab from the content viewport focuses it before links and disclosures without scrolling. Enter or Space activates it.
   Result JSON locates descendant source groups and section/style spans within the selected content. Their locators keep the current page when it has a match, or jump to the first previewable page with highlights. A locator scrolls an offscreen match into view without changing zoom or moving a visible match. Selections persist during manual paging. For a pinned span, the `Continues on page N` button uses a solid purple background with white text and arrow. It stays at the lower right of the PDF viewport through zoom and pan, and jumps to the next highlighted page without clearing the selection.
   The `sections` and `styles` array locators highlight matching words once. Only the `sections` array draws an independent padded dashed frame per entry. The `styles` array and individual style locators do not draw enclosing frames.
   Dragging either native PDF scrollbar does not clear a pinned location. Activate the selected locator again to clear its highlight without moving the PDF.
   Result previews single `span` objects as well as `spans` arrays and entries throughout each content.
   Selecting a field in Fields and switching to Result reveals its original JSON node. Result and View Full Text can jump directly to a match number. Result source regions use filled highlights. Hovering can temporarily scroll to an offscreen source or preview another page; clicking pins the location.
+  Schema appears after Result when the host provides analyzer definitions. Extract schema reads the complete definition for the selected content on demand. Schema reuses the JSON tree and search toolbar and links fields across the definition, original JSON, field list, and source preview.
   Field Name whitespace in the label and comparison views previews the same source as the field name; value columns still preview their own sources.
+  The result tabs and Fields table start at the divider without an extra outer gutter. Field indentation, the resize target, and bottom toolbars retain their existing layout.
+  Legend is hidden when the selected content has no Fields tab. Switching views does not hide it for content with Fields.
   Source flyouts flip above their anchor when there is not enough room below. Result previews `source` regions on hover and locates them on row click.
   Result and full-text search show the count between the arrows; the full-text arrows do not select the body.
 - Frontend package version: `0.0.0` (local preview source, not a published npm dependency).
-- Build command: `npm run build:viewer`, using Node.js 22.23.5 and the npm lockfile at the source commit above.
-- Imported on: 2026-12-07.
-- Payload: 230 plain files, including the root licenses.
-- Payload index SHA-256: `f003e05335bc718edca976fe8d9051033ffe9e8ff969f675a5e8a66e9639af2e`.
+- Build command: `npm run build:viewer`, using Node.js 22.23.5 and the npm lockfile from the source commit above.
+- Imported on: 2026-12-08.
+- Payload: 229 plain files, including the root licenses.
+- Payload index SHA-256: `c34f1067828c33b0b7416391f1466befed7052071f1ffc84ef990944f7e210f9`.
 - Index format: UTF-8 entries sorted by relative POSIX path, each containing the path, NUL, lowercase file SHA-256 and LF. Only served payload files are included, not this README or Go source.
 
 This local preview includes the header-free shell, pointer-transparent temporary

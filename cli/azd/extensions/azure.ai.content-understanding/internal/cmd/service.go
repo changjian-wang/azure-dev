@@ -162,3 +162,11 @@ func analyzerJSON(analyzer cuclient.Analyzer) (json.RawMessage, error) {
 	}
 	return analyzer.JSON, nil
 }
+
+func getAnalyzerDefinition(ctx context.Context, client cuclient.Client, id string) (json.RawMessage, error) {
+	analyzer, err := client.GetAnalyzer(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	return analyzerJSON(analyzer)
+}

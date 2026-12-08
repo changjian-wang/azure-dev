@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"azure.ai.content-understanding/internal/analysis"
+	"azure.ai.content-understanding/internal/config"
 	"azure.ai.content-understanding/internal/cuclient"
 	"azure.ai.content-understanding/internal/exterrors"
 	"azure.ai.content-understanding/internal/testutil"
@@ -25,6 +26,7 @@ import (
 
 	"github.com/azure/azure-dev/cli/azd/pkg/azdext"
 	"github.com/azure/azure-dev/cli/azd/pkg/extensions"
+	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -34,6 +36,7 @@ type fakeAnalyzeViewer struct {
 	input                         analysis.Input
 	response                      json.RawMessage
 	fieldOrders                   viewer.FieldOrderStore
+	loadDefinition                viewer.AnalyzerDefinitionLoader
 	writer                        io.Writer
 	prepareErr, showErr, closeErr error
 	onShow                        func()
@@ -62,6 +65,10 @@ func (v *fakeAnalyzeViewer) Show(_ context.Context, response json.RawMessage, fi
 	}
 	_, err := fmt.Fprintln(v.writer, "Viewer status.")
 	return err
+}
+
+func (v *fakeAnalyzeViewer) SetAnalyzerDefinitionLoader(_, _ string, load viewer.AnalyzerDefinitionLoader) {
+	v.loadDefinition = load
 }
 
 func (v *fakeAnalyzeViewer) Close() error {
@@ -510,6 +517,7 @@ func TestAnalyzeViewOpensSkippedOutputWithoutService(t *testing.T) {
 			assert.Equal(t, source, v.input.Path)
 			assert.Equal(t, saved, string(v.response))
 			assert.NotNil(t, v.fieldOrders)
+			assert.NotNil(t, v.loadDefinition)
 			// #nosec G304 G703 -- Files are created in this test's private directory.
 			actual, err := os.ReadFile(output)
 			require.NoError(t, err)
@@ -523,6 +531,42 @@ func TestAnalyzeViewOpensSkippedOutputWithoutService(t *testing.T) {
 			assert.Equal(t, wantReport, gotReport)
 		})
 	}
+}
+
+func TestViewerAnalyzerDefinitionUsesSelectedAnalyzerAndAPIVersion(t *testing.T) {
+	const raw = `{"description":"Full analyzer definition","fieldSchema":{"fields":{}}}`
+	client := &analyzerFake{analyzer: analyzerWithJSON("member-analyzer", raw)}
+	extCtx := &azdext.ExtensionContext{}
+	requestCtx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	var opens, closes int
+	const endpoint = "https://resource.services.ai.azure.com"
+	open := func(cmd *cobra.Command, gotContext *azdext.ExtensionContext, opts config.Options) (*serviceSession, error) {
+		opens++
+		assert.Equal(t, requestCtx, cmd.Context())
+		assert.Same(t, extCtx, gotContext)
+		assert.Equal(t, endpoint, opts.Endpoint)
+		assert.Equal(t, "member-analyzer", opts.DefaultAnalyzer)
+		assert.Equal(t, "2027-01-01", opts.APIVersion)
+		return &serviceSession{client: client, close: func() { closes++ }}, nil
+	}
+	options := config.Options{Endpoint: endpoint, DefaultAnalyzer: "unrelated", APIVersion: "2025-11-01"}
+	load := viewerAnalyzerDefinitions(extCtx, open, options, io.Discard, nil)
+	assert.Zero(t, opens)
+	assert.Empty(t, client.calls)
+	body, err := load(requestCtx, "member-analyzer", "2027-01-01")
+	require.NoError(t, err)
+	assert.Equal(t, raw, string(body))
+	assert.Equal(t, []string{"get:member-analyzer"}, client.calls)
+	assert.Equal(t, 1, opens)
+	assert.Equal(t, 1, closes)
+
+	live := &serviceSession{client: client, apiVersion: "2027-01-01"}
+	body, err = viewerAnalyzerDefinitions(extCtx, open, options, io.Discard, live)(requestCtx, "member-analyzer", "2027-01-01")
+	require.NoError(t, err)
+	assert.Equal(t, raw, string(body))
+	assert.Equal(t, []string{"get:member-analyzer", "get:member-analyzer"}, client.calls)
+	assert.Equal(t, 1, opens)
 }
 
 func TestAnalyzeViewRejectsInvalidSkippedOutputWithoutService(t *testing.T) {

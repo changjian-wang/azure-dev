@@ -443,6 +443,13 @@ unreadable or invalid sidecar produces a warning and the analysis remains viewab
   Raw source polygons, hit targets and PDF text stay unchanged.
 - Comparison leaves the PDF, labels, and result unchanged. Reordering fields
   can save a Viewer preference separately.
+- In the Viewer, select **Source settings > Theme** and choose **Follow system**,
+  **Light**, or **Dark**. Follow system is the default and responds to system
+  appearance changes while the Viewer is open. A manual choice is saved in the
+  extension's Viewer user preferences and restored in later sessions. The theme
+  changes the interface, not the colors of the document or its images. The
+  control is in **Viewer settings** for labels-only viewing and in the source
+  status area when a source preview is unavailable.
 - The bundled viewer runs on loopback until `Ctrl+C`. `--no-prompt` still opens
   the explicitly requested viewer. `--output default`, `--output markdown`,
   and `--output json` retain their normal Analyze behavior; Viewer diagnostics
@@ -494,6 +501,22 @@ azd ai cu analyze sample_invoice.pdf --analyzer prebuilt-invoice --view
   An unreadable or invalid result, including Markdown, causes a Viewer error
   rather than another analysis. With no planned output path, `--view` does not
   look for a JSON file beside the source.
+- Open **Schema** after **Result** and choose **Extract schema** to read the
+  selected content's complete analyzer definition, the same data as
+  `analyzer show`. Opening the Viewer or switching tabs does not request it.
+  With a saved result, this read uses the saved analyzer ID and API version
+  and the currently configured CU resource; it does not rerun analysis.
+  Schema uses the Result JSON search and expansion controls. Select a field
+  in **Fields** or use the link beside its value in **Result**, then switch to
+  **Schema** to see its definition. Selecting a schema field keeps Schema
+  open and locates its source where available. Switch to **Fields** or
+  **Result** to see the corresponding extracted instance.
+- **Legend** is available when the selected content has a **Fields** tab, even
+  while viewing another tab. Results without **Fields**, such as a fieldless
+  `prebuilt-layout` result, do not show **Legend**.
+- The Markdown preview renders single-line `$...$` inline LaTeX in prose and
+  table cells. Dollar amounts, escaped delimiters, and code remain literal.
+  The preview does not change the Markdown or JSON saved by Analyze.
 - The source, bundled resources, and loopback port are checked before
   analysis. After success, the default browser opens an isolated session on
   `127.0.0.1` using a system-assigned port. It serves the embedded resources,
@@ -513,9 +536,10 @@ new extension build. Node/npm are only needed by the separate frontend producer,
 not by Go builds or installed viewing.
 
 Preparation failures are written to diagnostic output, not result JSON, and
-stop before analysis or browser startup. Source documents and analysis results remain read-only; the Viewer makes no
-additional Azure calls. Omit `--view` (or use `--view=false`) to retain ordinary
-analysis without resource preparation or the local service.
+stop before analysis or browser startup. Source documents and analysis results remain read-only.
+Only **Extract schema** makes an additional, read-only Azure request. Omit
+`--view` (or use `--view=false`) to retain ordinary analysis without resource
+preparation or the local service.
 
 #### View shortcut
 
@@ -589,6 +613,10 @@ requests do not select a hidden Fields tab or create extracted fields.
 
 Markdown preserves HTML table captions. Ordinary tables wrap within the
 viewer pane, with horizontal scrolling available for tables that do not fit.
+With the Markdown tab open, hovering a source paragraph or OCR line highlights
+both sides. A matching passage on the current Markdown page scrolls into view
+only if it is outside the viewport. The source does not move, and hover does
+not change pages, switch tabs, open disclosures, or pin the match.
 
 Field/source previews are transparent to mouse hits and dismiss immediately when
 the pointer leaves the actual field/source region. They appear below the source

@@ -14,6 +14,7 @@ import (
 	"unicode/utf8"
 
 	"azure.ai.content-understanding/internal/analysis"
+	"azure.ai.content-understanding/internal/config"
 	"azure.ai.content-understanding/internal/cuclient"
 	"azure.ai.content-understanding/internal/exterrors"
 	"azure.ai.content-understanding/internal/localio"
@@ -27,6 +28,7 @@ const maxSavedResultBytes = 64 * 1024 * 1024
 
 type analyzeViewer interface {
 	Show(context.Context, json.RawMessage, viewer.FieldOrderStore) error
+	SetAnalyzerDefinitionLoader(id, version string, load viewer.AnalyzerDefinitionLoader)
 	Close() error
 }
 
@@ -34,6 +36,28 @@ type viewerFactory func(context.Context, analysis.Input, io.Writer) (analyzeView
 
 func prepareViewer(ctx context.Context, input analysis.Input, output io.Writer) (analyzeViewer, error) {
 	return viewer.Prepare(ctx, input, output)
+}
+
+func viewerAnalyzerDefinitions(
+	extCtx *azdext.ExtensionContext, open sessionFactory, options config.Options, output io.Writer, live *serviceSession,
+) viewer.AnalyzerDefinitionLoader {
+	return func(ctx context.Context, id, version string) (json.RawMessage, error) {
+		if live != nil && live.apiVersion == version {
+			return getAnalyzerDefinition(ctx, live.client, id)
+		}
+		request := &cobra.Command{}
+		request.SetContext(ctx)
+		request.SetErr(output)
+		selected := options
+		selected.APIVersion = version
+		selected.DefaultAnalyzer = id
+		session, err := open(request, extCtx, selected)
+		if err != nil {
+			return nil, err
+		}
+		defer session.close()
+		return getAnalyzerDefinition(ctx, session.client, id)
+	}
 }
 
 func newViewCommand(
@@ -120,7 +144,8 @@ func discoverViewerInput(ctx context.Context, options analysis.InputOptions) ([]
 }
 
 func viewSkippedAnalysis(
-	cmd *cobra.Command, format string, plan analysis.Plan, options *analyzeOptions, openViewer viewerFactory,
+	cmd *cobra.Command, extCtx *azdext.ExtensionContext, open sessionFactory,
+	plan analysis.Plan, options *analyzeOptions, openViewer viewerFactory,
 ) (resultErr error) {
 	ctx := cmd.Context()
 	output := plan.Outputs[0]
@@ -166,9 +191,10 @@ func viewSkippedAnalysis(
 	if err != nil {
 		return err
 	}
-	if err := writeAnalyzeResult(cmd, format, execution, options.pretty); err != nil {
+	if err := writeAnalyzeResult(cmd, extCtx.OutputFormat, execution, options.pretty); err != nil {
 		return err
 	}
+	session.SetAnalyzerDefinitionLoader(analyzer, "", viewerAnalyzerDefinitions(extCtx, open, options.service, cmd.ErrOrStderr(), nil))
 	return session.Show(ctx, response, fieldOrders)
 }
 
