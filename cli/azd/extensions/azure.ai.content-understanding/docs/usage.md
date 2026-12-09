@@ -510,12 +510,15 @@ azd ai cu analyze sample_invoice.pdf --analyzer prebuilt-invoice --view
   in **Fields** or use the link beside its value in **Result**, then switch to
   **Schema** to see its definition. Selecting a schema field keeps Schema
   open and locates its source where available. Switch to **Fields** or
-  **Result** to see the corresponding extracted instance.
+  **Result** to see the corresponding extracted instance. Press Escape to
+  clear the Schema field highlight and notice without leaving the tab.
 - **Legend** is available when the selected content has a **Fields** tab, even
   while viewing another tab. Results without **Fields**, such as a fieldless
   `prebuilt-layout` result, do not show **Legend**.
 - The Markdown preview renders single-line `$...$` inline LaTeX in prose and
   table cells. Dollar amounts, escaped delimiters, and code remain literal.
+  Copying a selection preserves complete formulas as single-line LaTeX in
+  plain text and MathML in rich text.
   The preview does not change the Markdown or JSON saved by Analyze.
 - The source, bundled resources, and loopback port are checked before
   analysis. After success, the default browser opens an isolated session on
