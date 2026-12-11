@@ -54,6 +54,19 @@ func (e *Error) Is(target error) bool {
 	}
 }
 
+// ResumeAnalysis continues polling an already accepted analysis without resubmitting its input.
+type ResumeAnalysis func(context.Context) (AnalyzeResponse, error)
+
+// AnalysisFailure records whether the original submission was definitively rejected or failed.
+type AnalysisFailure struct {
+	Err       error
+	Retryable bool
+	Resume    ResumeAnalysis
+}
+
+func (e *AnalysisFailure) Error() string { return e.Err.Error() }
+func (e *AnalysisFailure) Unwrap() error { return e.Err }
+
 func validationError(code, message string) error {
 	return &Error{
 		Kind: ErrorValidation, Code: code, Message: message,

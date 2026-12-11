@@ -9,10 +9,12 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
 	"azure.ai.content-understanding/internal/analysis"
+	"azure.ai.content-understanding/internal/testutil"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -31,9 +33,9 @@ func TestStaticViewerBrowserFixture(t *testing.T) {
 	// #nosec G304 G703 -- Explicit local integration fixture, never embedded or uploaded.
 	result, err := os.ReadFile(resultPath)
 	require.NoError(t, err)
-	session, err := Prepare(t.Context(), input, io.Discard)
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, session.Close()) })
+	var session *Session
+	var show func(context.Context) error
+	resultRoute := "session.json"
 	var metadata struct {
 		AnalyzerID string `json:"analyzerId"`
 		Result     struct {
@@ -50,6 +52,33 @@ func TestStaticViewerBrowserFixture(t *testing.T) {
 	}
 	fieldOrders, err := NewFieldOrderStore(analyzer)
 	require.NoError(t, err)
+	if second := os.Getenv("CU_VIEWER_TEST_SECOND_SOURCE"); second != "" {
+		secondResult := os.Getenv("CU_VIEWER_TEST_SECOND_RESULT")
+		secondInput, err := analysis.DiscoverFile(t.Context(), second)
+		require.NoError(t, err)
+		// #nosec G304 G703 -- Explicit local integration fixture, never embedded or uploaded.
+		secondBody, err := os.ReadFile(secondResult)
+		require.NoError(t, err)
+		resultDir := testutil.TempDir(t)
+		firstPath, secondPath := filepath.Join(resultDir, "first.json"), filepath.Join(resultDir, "second.json")
+		// #nosec G703 -- The fixture is copied to a fixed name in a test-owned directory.
+		require.NoError(t, os.WriteFile(firstPath, result, 0o600))
+		// #nosec G703 -- The fixture is copied to a fixed name in a test-owned directory.
+		require.NoError(t, os.WriteFile(secondPath, secondBody, 0o600))
+		session, err = PrepareBatch(t.Context(), []analysis.Input{input, secondInput}, io.Discard)
+		require.NoError(t, err)
+		show = func(ctx context.Context) error {
+			return session.ShowBatch(ctx, []BatchResult{
+				{Path: firstPath, Reused: true}, {Path: secondPath, Reused: true},
+			}, nil)
+		}
+		resultRoute = "documents/1/session.json"
+	} else {
+		session, err = Prepare(t.Context(), input, io.Discard)
+		require.NoError(t, err)
+		show = func(ctx context.Context) error { return session.Show(ctx, json.RawMessage(result), fieldOrders) }
+	}
+	t.Cleanup(func() { require.NoError(t, session.Close()) })
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
 	defer cancel()
 	opened := make(chan string, 1)
@@ -58,7 +87,7 @@ func TestStaticViewerBrowserFixture(t *testing.T) {
 		return nil
 	}
 	done := make(chan error, 1)
-	go func() { done <- session.Show(ctx, json.RawMessage(result), fieldOrders) }()
+	go func() { done <- show(ctx) }()
 	var address string
 	select {
 	case address = <-opened:
@@ -72,7 +101,7 @@ func TestStaticViewerBrowserFixture(t *testing.T) {
 	assert.Equal(t, http.StatusOK, response.StatusCode)
 	assert.Contains(t, string(body), `<div id="root"></div>`)
 	assert.Contains(t, response.Header.Get("Content-Security-Policy"), "wasm-unsafe-eval")
-	response, body = viewerRequest(t, client, http.MethodGet, address+"session.json", nil)
+	response, body = viewerRequest(t, client, http.MethodGet, address+resultRoute, nil)
 	require.Equal(t, http.StatusOK, response.StatusCode)
 	var document struct {
 		Result json.RawMessage `json:"result"`

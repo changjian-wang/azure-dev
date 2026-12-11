@@ -446,8 +446,9 @@ unreadable or invalid sidecar produces a warning and the analysis remains viewab
 - In the Viewer, select **Source settings > Theme** and choose **Follow system**,
   **Light**, or **Dark**. Follow system is the default and responds to system
   appearance changes while the Viewer is open. A manual choice is saved in the
-  extension's Viewer user preferences and restored in later sessions. The theme
-  changes the interface, not the colors of the document or its images. The
+  extension's Viewer user preferences and restored in later sessions. Dark mode
+  uses muted field fills in the field table, previews, and legend, without
+  changing the document or its images. The
   control is in **Viewer settings** for labels-only viewing and in the source
   status area when a source preview is unavailable.
 - The bundled viewer runs on loopback until `Ctrl+C`. `--no-prompt` still opens
@@ -460,14 +461,111 @@ detection.
 
 ### View a local analysis in the browser
 
-Use `--view` to display the complete response for one local input in the bundled
-CU Viewer. A source preview is shown when supported:
+#### Add files after opening Viewer
+
+```powershell name="Open an empty CU Viewer"
+azd ai cu-pr view
+# Equivalent browser workflow:
+azd ai cu-pr analyze --view
+```
+
+Choose **Add files** or drop one or more local files into Viewer. Adding a file
+stages it on this computer; it does not submit analysis. The CLI lists
+available analyzers when needed. Select a file, choose an analyzer, and select
+**Analyze file** to send only that file to the configured CU resource.
+An explicit `--analyzer` preselects and locks the choice.
+
+If the first analysis definitively fails, the file stays in **Files** as
+**Failed**. Keep or change the analyzer and explicitly choose **Retry analysis**
+to submit again. Retrying may incur charges. If the outcome is uncertain, the
+file shows **Status unknown** instead. **Check analysis status**, when available,
+continues polling the original operation without resubmitting the document.
+
+For a pending PDF, Viewer checks all pages' text layers locally, in batches of
+at most 20 pages and 64 KiB of text. It doesn't collect the complete text at once.
+It can recommend an available invoice or receipt analyzer when every page
+clearly indicates the same type. If pages indicate different types, or all
+pages of a multi-page PDF are recognized as bank statements, Viewer recommends
+`prebuilt-layout` when available. It reads text and tables without extracting
+type-specific fields. If the evidence is inconclusive, choose an analyzer
+manually. Viewer doesn't submit recommendation OCR for multi-page PDFs.
+
+For a single-page scanned PDF or a PNG/JPEG, choose
+**Get recommendation** to explicitly upload the file for one page of
+`prebuilt-read` OCR. OCR charges apply, and Viewer submits at most one
+recommendation OCR request per file in the session. It does not extract fields
+or produce a JSON download. **Use recommendation** only fills the selector.
+These suggestions aren't offered with `--analyzer`.
+
+The session keeps just one copy of identical file contents, even when the names
+differ, and never resubmits a file automatically. Select
+**Download JSON** after completion to keep `<filename>.result.json`. Files
+added in the browser have no original directory available to the CLI. The
+command does not write results alongside them and deletes its temporary
+copies on exit. The session accepts up to 50 files, 200 MiB per file and
+512 MiB total. Service and analyzer input limits still apply.
+
+To correct an analyzer choice, open **More actions** (**⋯**) beside a completed
+file in **Files** and select **Change analyzer…**. You can also right-click the
+file or press `Shift+F10`, including in the collapsed rail. Choose a different
+analyzer and select **Reanalyze file** to submit. This may incur charges. The
+previous result remains viewable and downloadable until the replacement
+succeeds. This action is unavailable with an explicit `--analyzer`.
+
+**Change analyzer** can recommend a ready prebuilt analyzer for a single-page
+English receipt or invoice with clear evidence in the existing OCR or Markdown.
+The recommendation is local and needs no extra service request. **Use
+recommendation** fills the selector; it does not submit analysis.
+
+This mode requires browser interaction and does not accept `--no-prompt` or
+CLI output paths and policies (`--output-file`, `--output-dir`, `--report-file`,
+`--on-existing`, `--pretty`, or `--yes`). Results in Viewer are full JSON.
+
+#### Supply local files on the command line
+
+Use `--view` to display the complete responses for explicit local files in the
+bundled CU Viewer. A source preview is shown when supported:
 
 ```powershell name="Analyze and view an invoice"
 azd ai cu analyze sample_invoice.pdf --analyzer prebuilt-invoice --view
 ```
 
-- Select one local file positionally or with `--file`. The selected analyzer
+```powershell name="Analyze and view a batch in cu-pr"
+azd ai cu-pr analyze first.pdf second.pdf --view --output json
+```
+
+- Select local files positionally or repeat `--file`; do not mix the two modes.
+  Multiple files open one Viewer tab with a collapsible **Files** list. Single
+  files keep the original layout; the `view` shortcut still takes one file.
+  The list follows input order and distinguishes same-named files by directory.
+  Select a file to load its exact source and result without submitting another analysis.
+- Collapsing **Files** leaves a scrollable rail of file-type icons. Select an
+  icon without expanding the rail; hover for the full filename and, for
+  duplicate names, its directory. Expanding the rail restores the file search.
+- Both **Files** layouts hide the scrollbar but retain wheel and touchpad
+  scrolling. When more files are below the list, the button above **Theme**
+  scrolls down about one page, keeping a row in view and leaving the selected
+  file unchanged.
+- In an interactive terminal with multiple local files and no `--analyzer` or
+  `--no-prompt`, the Viewer opens first if any files still need analysis. Select
+  a pending file, choose an analyzer in the source pane's file card, and select
+  **Analyze file** to submit only that file. If the last successful choice analyzed the same
+  detected file format, it is preselected; otherwise choose explicitly. A
+  preselection or file switch never submits an analysis.
+- An in-flight, completed, or reused file cannot be submitted again from the
+  same Viewer session. A failed attempt shows its reason and is not retried
+  automatically. To reuse complete results on a later run, use
+  `--output json --on-existing skip`. An explicit `--analyzer`, `--no-prompt`,
+  redirected standard input, and the single-file shortcut retain their existing flow.
+  If using `--report-file`, unprocessed entries are marked skipped and the
+  per-file records identify the selected analyzers.
+- In a batch, **Theme** stays at the bottom of the **Files** pane and applies
+  to the entire Viewer as you switch documents. When **Files** is collapsed,
+  select the theme icon to open **Follow system**, **Light**, and **Dark**.
+  Single-file theme controls and saved preferences are unchanged.
+- If a batch has partial analysis failures, successful results remain viewable
+  and failed files show their reasons. The CLI still reports an analysis failure.
+- The selected analyzer
   and API version determine whether it can be analyzed; see the service's
   [supported formats and limits](https://learn.microsoft.com/azure/ai-services/content-understanding/service-limits).
   `--view` does not apply a separate analysis format allowlist.
@@ -492,26 +590,29 @@ azd ai cu analyze sample_invoice.pdf --analyzer prebuilt-invoice --view
   saved-file output continue to follow their existing options.
 - The local address and exit instructions go to diagnostic output, not result
   JSON. `--no-prompt` does not disable an explicit `--view`.
-- Batch, directory, URL, `--source`, `--pattern`, `--recursive`, and `--dry-run`
+- Directory, URL, `--source`, `--pattern`, `--recursive`, and `--dry-run`
   combinations are rejected before authentication or CU calls.
 - `--view` uses the ordinary output path and `--on-existing` policy. If the
   planned output exists and the policy is `skip`, it opens that file in the
   Viewer without signing in or submitting an analysis. The file must contain a
   complete successful JSON response for the given source (at most 64 MiB).
-  An unreadable or invalid result, including Markdown, causes a Viewer error
-  rather than another analysis. With no planned output path, `--view` does not
+  An unreadable or invalid result, including Markdown, is unavailable in the
+  Viewer rather than triggering another analysis. When all batch results are
+  skipped, opening the list does not authenticate. With no planned output path, `--view` does not
   look for a JSON file beside the source.
-- Open **Schema** after **Result** and choose **Extract schema** to read the
+- Open **Config** after **Result** and choose **Extract schema** to read the
   selected content's complete analyzer definition, the same data as
-  `analyzer show`. Opening the Viewer or switching tabs does not request it.
+  `analyzer show`. For results without fields, such as `prebuilt-layout`, the
+  button is **Get Analyzer Configuration**. Opening Viewer or switching tabs
+  does not request the definition.
   With a saved result, this read uses the saved analyzer ID and API version
   and the currently configured CU resource; it does not rerun analysis.
-  Schema uses the Result JSON search and expansion controls. Select a field
+  Config uses the Result JSON search and expansion controls. Select a field
   in **Fields** or use the link beside its value in **Result**, then switch to
-  **Schema** to see its definition. Selecting a schema field keeps Schema
+  **Config** to see its definition. Selecting a schema field keeps Config
   open and locates its source where available. Switch to **Fields** or
   **Result** to see the corresponding extracted instance. Press Escape to
-  clear the Schema field highlight and notice without leaving the tab.
+  clear the field highlight and notice without leaving the tab.
 - **Legend** is available when the selected content has a **Fields** tab, even
   while viewing another tab. Results without **Fields**, such as a fieldless
   `prebuilt-layout` result, do not show **Legend**.
@@ -540,7 +641,8 @@ not by Go builds or installed viewing.
 
 Preparation failures are written to diagnostic output, not result JSON, and
 stop before analysis or browser startup. Source documents and analysis results remain read-only.
-Only **Extract schema** makes an additional, read-only Azure request. Omit
+**Extract schema** and **Get Analyzer Configuration** make a read-only request
+for the analyzer definition. Omit
 `--view` (or use `--view=false`) to retain ordinary analysis without resource
 preparation or the local service.
 
@@ -1037,9 +1139,10 @@ rejected.
 Headers apply to CU data-plane requests, including analyzer management,
 analysis, polling, retries, and explicitly selected CU endpoints. They are
 never added to input URLs, Azure management or authentication requests, or
-cross-origin redirects. On the first CU request the CLI prints the applied
-names in lowercase and their unchanged values to stderr, separately from redirected stdout and
-`--output-file`. The notice is not part of result data or telemetry.
+cross-origin redirects. The CLI reports applied names in lowercase and their
+unchanged values once on stderr, separately from stdout and `--output-file`.
+For `analyze`, the notice uses the action color in a terminal and appears
+before the analysis animation starts. The notice is not part of result data or telemetry.
 **Do not put secrets in these headers.** Values are visible in console notices,
 saved configuration, and potentially shell history.
 
@@ -1098,7 +1201,7 @@ explicit flags take precedence over the SDK environment defaults:
 | Command | Purpose |
 | --- | --- |
 | `azd ai cu analyze` | Analyze local files, directories, or HTTPS URLs. |
-| `azd ai cu-pr view` | Analyze or reopen one local file in the Viewer. |
+| `azd ai cu-pr view [FILE]` | Open an empty Viewer or analyze or reopen one local file. |
 | `azd ai cu analyzer` | List, show, create, copy, delete, validate, and test analyzers. |
 | `azd ai cu analyzer schema create` | Generate an offline starter or suggest fields from a sample. |
 | `azd ai cu defaults` | Read or configure model-to-deployment defaults. |

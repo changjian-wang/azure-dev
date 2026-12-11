@@ -35,22 +35,46 @@ type fakeAnalyzeViewer struct {
 	prepares, shows, closes       int
 	input                         analysis.Input
 	response                      json.RawMessage
+	batch                         []viewer.BatchResult
+	batchBodies                   [][]byte
 	fieldOrders                   viewer.FieldOrderStore
 	loadDefinition                viewer.AnalyzerDefinitionLoader
 	writer                        io.Writer
 	prepareErr, showErr, closeErr error
 	onShow                        func()
+	onFileAnalysis                func(context.Context, analysis.Plan, []string, viewer.BatchAnalysisRunner) error
+	onDemand                      func(context.Context, viewer.OnDemandOptions) error
 }
 
 func (v *fakeAnalyzeViewer) prepare(
-	_ context.Context, input analysis.Input, writer io.Writer,
+	_ context.Context, inputs []analysis.Input, writer io.Writer,
 ) (analyzeViewer, error) {
 	v.prepares++
-	v.input, v.writer = input, writer
+	v.writer = writer
+	if len(inputs) != 0 {
+		v.input = inputs[0]
+	}
 	if v.prepareErr != nil {
 		return nil, v.prepareErr
 	}
 	return v, nil
+}
+
+func (v *fakeAnalyzeViewer) ShowBatch(
+	_ context.Context, results []viewer.BatchResult, load viewer.AnalyzerDefinitionLoader,
+) error {
+	v.shows++
+	v.batch, v.loadDefinition = results, load
+	for _, result := range results {
+		if result.Path != "" {
+			body, err := os.ReadFile(result.Path)
+			if err != nil {
+				return err
+			}
+			v.batchBodies = append(v.batchBodies, body)
+		}
+	}
+	return v.showErr
 }
 
 func (v *fakeAnalyzeViewer) Show(_ context.Context, response json.RawMessage, fieldOrders viewer.FieldOrderStore) error {
@@ -65,6 +89,17 @@ func (v *fakeAnalyzeViewer) Show(_ context.Context, response json.RawMessage, fi
 	}
 	_, err := fmt.Fprintln(v.writer, "Viewer status.")
 	return err
+}
+
+func (v *fakeAnalyzeViewer) ShowFileAnalysis(
+	ctx context.Context, plan analysis.Plan, analyzers []string, _ viewer.AnalyzerDefinitionLoader,
+	run viewer.BatchAnalysisRunner,
+) error {
+	return v.onFileAnalysis(ctx, plan, analyzers, run)
+}
+
+func (v *fakeAnalyzeViewer) ShowOnDemand(ctx context.Context, options viewer.OnDemandOptions) error {
+	return v.onDemand(ctx, options)
 }
 
 func (v *fakeAnalyzeViewer) SetAnalyzerDefinitionLoader(_, _ string, load viewer.AnalyzerDefinitionLoader) {
@@ -263,7 +298,11 @@ func TestViewShortcutRejectsUnsupportedOptionsBeforeService(t *testing.T) {
 		args    []string
 		wantErr string
 	}{
-		{name: "no input"},
+		{name: "no input in no-prompt mode", args: []string{"--no-prompt"}, wantErr: "requires interaction"},
+		{
+			name: "no input with a CLI destination", args: []string{"--output-file", input + ".result.json"},
+			wantErr: "--output-file",
+		},
 		{name: "multiple inputs", args: []string{input, other}},
 		{name: "multiple file flags", args: []string{"--file", input, "--file", other}},
 		{name: "directory", args: []string{directory}},
@@ -294,6 +333,97 @@ func TestViewShortcutRejectsUnsupportedOptionsBeforeService(t *testing.T) {
 			require.NoFileExists(t, input+".result.json")
 		})
 	}
+}
+
+func TestViewCommandsOpenEmptyWithoutConnecting(t *testing.T) {
+	for _, sample := range []struct {
+		name  string
+		flags []string
+		fixed string
+	}{
+		{name: "view"},
+		{name: "analyze", flags: []string{"--view", "--analyzer", "prebuilt-layout"}, fixed: "prebuilt-layout"},
+	} {
+		t.Run(sample.name, func(t *testing.T) {
+			f := newAnalyzeFixture(t)
+			view := &fakeAnalyzeViewer{onDemand: func(_ context.Context, options viewer.OnDemandOptions) error {
+				assert.Equal(t, sample.fixed, options.FixedAnalyzer)
+				assert.NotNil(t, options.Analyze)
+				return nil
+			}}
+			stdout, stderr, err := f.executeNamedWithViewer(t.Context(), sample.name, view.prepare, sample.flags...)
+			require.NoError(t, err)
+			assert.Empty(t, stdout)
+			assert.Empty(t, stderr)
+			assert.Zero(t, f.opens)
+			assert.Zero(t, f.client.calls.Load())
+			assert.Equal(t, 1, view.prepares)
+			assert.Equal(t, 1, view.closes)
+		})
+	}
+}
+
+func TestOnDemandAnalyzesOnlyTheStagedDestinationOnRequest(t *testing.T) {
+	f := newAnalyzeFixture(t)
+	directory := testutil.TempDir(t)
+	source, destination := filepath.Join(directory, "report.pdf"), filepath.Join(directory, "download.json")
+	require.NoError(t, os.WriteFile(source, []byte("%PDF-1.7\n"), 0o600))
+	f.client.call = func(_ context.Context, request cuclient.AnalyzeRequest) (cuclient.AnalyzeResponse, error) {
+		assert.Equal(t, "prebuilt-layout", request.AnalyzerID)
+		return cuclient.AnalyzeResponse{JSON: json.RawMessage(analyzeEnvelope)}, nil
+	}
+	view := &fakeAnalyzeViewer{onDemand: func(ctx context.Context, options viewer.OnDemandOptions) error {
+		assert.Zero(t, f.opens)
+		input, err := analysis.DiscoverFile(ctx, source)
+		require.NoError(t, err)
+		return options.Analyze(ctx, analysis.Output{Input: input, Path: new(destination)}, options.FixedAnalyzer, nil)
+	}}
+	_, _, err := f.executeNamedWithViewer(t.Context(), "view", view.prepare, "--analyzer", "prebuilt-layout")
+	require.NoError(t, err)
+	assert.Equal(t, 1, f.opens)
+	assert.Equal(t, 1, f.closes)
+	assert.EqualValues(t, 1, f.client.calls.Load())
+	// #nosec G304 -- The destination is a fixed name in the test's private directory.
+	body, err := os.ReadFile(destination)
+	require.NoError(t, err)
+	assert.JSONEq(t, analyzeEnvelope, string(body))
+	assert.NoFileExists(t, source+".result.json")
+}
+
+func TestOnDemandRecoverySavesTheOriginalOperationWithoutResubmitting(t *testing.T) {
+	f := newAnalyzeFixture(t)
+	directory := testutil.TempDir(t)
+	source, destination := filepath.Join(directory, "report.pdf"), filepath.Join(directory, "download.json")
+	require.NoError(t, os.WriteFile(source, []byte("%PDF-1.7\n"), 0o600))
+	var checks int
+	f.client.call = func(_ context.Context, request cuclient.AnalyzeRequest) (cuclient.AnalyzeResponse, error) {
+		assert.Equal(t, "prebuilt-layout", request.AnalyzerID)
+		return cuclient.AnalyzeResponse{}, &cuclient.AnalysisFailure{Err: context.DeadlineExceeded,
+			Resume: func(context.Context) (cuclient.AnalyzeResponse, error) {
+				checks++
+				return cuclient.AnalyzeResponse{JSON: json.RawMessage(analyzeEnvelope)}, nil
+			}}
+	}
+	view := &fakeAnalyzeViewer{onDemand: func(ctx context.Context, options viewer.OnDemandOptions) error {
+		input, err := analysis.DiscoverFile(ctx, source)
+		require.NoError(t, err)
+		output := analysis.Output{Input: input, Path: new(destination)}
+		err = options.Analyze(ctx, output, options.FixedAnalyzer, nil)
+		failure, known := errors.AsType[*cuclient.AnalysisFailure](err)
+		require.True(t, known)
+		require.NotNil(t, failure.Resume)
+		assert.False(t, failure.Retryable)
+		require.NoFileExists(t, destination)
+		return options.Analyze(ctx, output, options.FixedAnalyzer, failure.Resume)
+	}}
+	_, _, err := f.executeNamedWithViewer(t.Context(), "view", view.prepare, "--analyzer", "prebuilt-layout")
+	require.NoError(t, err)
+	assert.EqualValues(t, 1, f.client.calls.Load())
+	assert.Equal(t, 1, checks)
+	// #nosec G304 -- The destination is a fixed name in the test's private directory.
+	body, err := os.ReadFile(destination)
+	require.NoError(t, err)
+	assert.JSONEq(t, analyzeEnvelope, string(body))
 }
 
 func TestViewShortcutUsesTheSpecifiedSymlinkPath(t *testing.T) {
@@ -531,6 +661,151 @@ func TestAnalyzeViewOpensSkippedOutputWithoutService(t *testing.T) {
 			assert.Equal(t, wantReport, gotReport)
 		})
 	}
+}
+
+func TestAnalyzeBatchViewPreservesPlannedPairsAndDoesNotConnectForSkippedResults(t *testing.T) {
+	dir := testutil.TempDir(t)
+	sources := []string{filepath.Join(dir, "one", "invoice.pdf"), filepath.Join(dir, "two", "invoice.pdf")}
+	f := newAnalyzeFixture(t)
+	inputs := make([]analysis.Input, 0, len(sources))
+	for _, source := range sources {
+		require.NoError(t, os.Mkdir(filepath.Dir(source), 0o700))
+		require.NoError(t, os.WriteFile(source, []byte("%PDF-1.7\n"), 0o600))
+		input, err := analysis.DiscoverFile(t.Context(), source)
+		require.NoError(t, err)
+		inputs = append(inputs, input)
+	}
+	dest := filepath.Join(dir, "outputs")
+	require.NoError(t, os.Mkdir(dest, 0o700))
+	plan, err := analysis.PlanOutputs(inputs, analysis.OutputOptions{Directory: dest, Existing: "skip"})
+	require.NoError(t, err)
+	for index, output := range plan.Outputs {
+		raw := fmt.Sprintf(`{"status":"Succeeded","result":{"analyzerId":"prebuilt-invoice","apiVersion":"2027-01-01",`+
+			`"contents":[{"kind":"document","sample":%d}]}}`, index+1)
+		require.NoError(t, os.WriteFile(*output.Path, []byte(raw), 0o600))
+	}
+	v := &fakeAnalyzeViewer{}
+	stdout, _, err := f.executeWithViewer(t.Context(), v.prepare, "--view", "--output", "json", "--on-existing", "skip",
+		"--output-dir", dest, "--file", sources[0], "--file", sources[1])
+	require.NoError(t, err)
+	assert.Zero(t, f.opens)
+	assert.Zero(t, f.client.calls.Load())
+	require.Len(t, v.batch, 2)
+	require.Len(t, v.batchBodies, 2)
+	for index, item := range v.batch {
+		assert.Equal(t, *plan.Outputs[index].Path, item.Path)
+		assert.True(t, item.Reused)
+		assert.Contains(t, string(v.batchBodies[index]), fmt.Sprintf(`"sample":%d`, index+1))
+	}
+	assert.Contains(t, stdout, `"skipped"`)
+}
+
+func TestAnalyzeBatchViewKeepsCompleteMarkdownResultAndPartialFailure(t *testing.T) {
+	dir := testutil.TempDir(t)
+	first, second := filepath.Join(dir, "first.pdf"), filepath.Join(dir, "second.pdf")
+	require.NoError(t, os.WriteFile(first, []byte("%PDF-1.7\nfirst"), 0o600))
+	require.NoError(t, os.WriteFile(second, []byte("%PDF-1.7\nsecond"), 0o600))
+	f := newAnalyzeFixture(t)
+	const raw = `{"status":"Succeeded","result":{"apiVersion":"2027-01-01","analyzerId":"prebuilt-invoice",` +
+		`"contents":[{"kind":"document","markdown":"Text from first document."}]}}`
+	f.client.call = func(_ context.Context, request cuclient.AnalyzeRequest) (cuclient.AnalyzeResponse, error) {
+		body, err := io.ReadAll(request.Input.Body)
+		if err != nil {
+			return cuclient.AnalyzeResponse{}, err
+		}
+		if bytes.Contains(body, []byte("second")) {
+			return cuclient.AnalyzeResponse{}, &cuclient.Error{
+				Code: "UnsupportedContent", Message: "Unsupported input content.",
+			}
+		}
+		return cuclient.AnalyzeResponse{JSON: json.RawMessage(raw)}, nil
+	}
+	v := &fakeAnalyzeViewer{}
+	_, _, err := f.executeWithViewer(t.Context(), v.prepare, first, second, "--view", "--output", "markdown")
+	require.ErrorContains(t, err, "1 analysis input(s) failed")
+	require.Len(t, v.batch, 2)
+	require.Len(t, v.batchBodies, 1)
+	assert.JSONEq(t, raw, string(v.batchBodies[0]))
+	assert.Contains(t, v.batch[1].Message, "Unsupported input content.")
+	assert.Equal(t, 1, v.shows)
+	assert.Equal(t, 1, v.closes)
+	require.NoFileExists(t, v.batch[0].Path)
+	// #nosec G304 -- The Markdown result is a fixed name in the test's private directory.
+	markdown, err := os.ReadFile(first + ".result.md")
+	require.NoError(t, err)
+	assert.Contains(t, string(markdown), "Text from first document.")
+	require.NoFileExists(t, first+".result.json")
+	require.NoFileExists(t, second+".result.md")
+}
+
+func TestAnalyzeBatchViewSubmitsOnlySelectedFilesAndTheirAnalyzers(t *testing.T) {
+	directory := testutil.TempDir(t)
+	files := []string{filepath.Join(directory, "saved.pdf"), filepath.Join(directory, "pending.pdf"),
+		filepath.Join(directory, "other.pdf"), filepath.Join(directory, "not-analyzed.pdf")}
+	for _, file := range files {
+		require.NoError(t, os.WriteFile(file, []byte("%PDF-1.7\n"+filepath.Base(file)), 0o600))
+	}
+	require.NoError(t, os.WriteFile(files[0]+".result.json", []byte(analyzeEnvelope), 0o600))
+	client := &analyzeFake{
+		list: func(context.Context) ([]cuclient.Analyzer, error) {
+			return []cuclient.Analyzer{
+				{ID: "custom", Status: "ready"},
+				{ID: "prebuilt-layout", Status: "Ready"},
+				{ID: "pending", Status: "creating"},
+			}, nil
+		},
+		call: func(_ context.Context, request cuclient.AnalyzeRequest) (cuclient.AnalyzeResponse, error) {
+			body, err := io.ReadAll(request.Input.Body)
+			if err != nil {
+				return cuclient.AnalyzeResponse{}, err
+			}
+			switch {
+			case bytes.Contains(body, []byte("pending.pdf")):
+				assert.Equal(t, "custom", request.AnalyzerID)
+			case bytes.Contains(body, []byte("other.pdf")):
+				assert.Equal(t, "prebuilt-layout", request.AnalyzerID)
+			default:
+				t.Errorf("unexpected analysis: %s", body)
+			}
+			return cuclient.AnalyzeResponse{JSON: json.RawMessage(analyzeEnvelope)}, nil
+		},
+	}
+	open := func(*cobra.Command, *azdext.ExtensionContext, config.Options) (*serviceSession, error) {
+		return &serviceSession{client: client, analyzer: "prebuilt-layout", apiVersion: cuclient.DefaultAPIVersion,
+			endpoint: "https://test.services.ai.azure.com/contentunderstanding", close: func() {}}, nil
+	}
+	view := &fakeAnalyzeViewer{onFileAnalysis: func(
+		ctx context.Context, plan analysis.Plan, analyzers []string, run viewer.BatchAnalysisRunner,
+	) error {
+		assert.Zero(t, client.calls.Load())
+		assert.True(t, plan.Outputs[0].Skipped)
+		assert.Equal(t, []string{"custom", "prebuilt-layout"}, analyzers)
+		selected := make(chan analysis.SelectedInput, 2)
+		selected <- analysis.SelectedInput{Index: 2, Analyzer: "prebuilt-layout"}
+		selected <- analysis.SelectedInput{Index: 1, Analyzer: "custom"}
+		close(selected)
+		published := map[int]string{}
+		err := run(ctx, selected, func(index int, result viewer.BatchResult) {
+			assert.FileExists(t, result.Path, "publish happens after saving")
+			published[index] = result.Analyzer
+		})
+		assert.Equal(t, map[int]string{1: "custom", 2: "prebuilt-layout"}, published)
+		return err
+	}}
+	options := &analyzeOptions{view: true, concurrency: 2, output: analysis.OutputOptions{Existing: "skip"}}
+	cmd := &cobra.Command{}
+	cmd.SetContext(t.Context())
+	var stdout bytes.Buffer
+	cmd.SetOut(&stdout)
+	cmd.SetErr(io.Discard)
+	require.NoError(t, runAnalyzeCommand(cmd, &azdext.ExtensionContext{OutputFormat: "json"}, open,
+		view.prepare, options, files, true))
+	assert.EqualValues(t, 2, client.calls.Load())
+	assert.Contains(t, stdout.String(), "not analyzed in Viewer")
+	assert.NoFileExists(t, files[3]+".result.json")
+	saved, err := os.ReadFile(files[0] + ".result.json")
+	require.NoError(t, err)
+	assert.Equal(t, analyzeEnvelope, string(saved))
 }
 
 func TestViewerAnalyzerDefinitionUsesSelectedAnalyzerAndAPIVersion(t *testing.T) {

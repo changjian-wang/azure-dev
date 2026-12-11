@@ -18,11 +18,11 @@ func TestExtraHeadersDecodeOnceAndReportOnce(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "Slash=/; path=%2F; literal=\\u002F; quote=\"", headers.values["X-Client-Tag"])
 	var stderr bytes.Buffer
-	notice := headers.Notice(&stderr)
+	notice := headers.Notice(&stderr, func(message string) string { return "\x1b[94m" + message + "\x1b[0m" })
 	require.NoError(t, notice())
 	require.NoError(t, notice())
-	assert.Equal(t, "CU extra headers: x-client-tag=\"Slash=/; path=%2F; literal=\\\\u002F; quote=\\\"\" "+
-		"x-ms-mmi-test-in-prod=\"true\"\n", stderr.String())
+	assert.Equal(t, "\x1b[94mCU extra headers: x-client-tag=\"Slash=/; path=%2F; literal=\\\\u002F; quote=\\\"\" "+
+		"x-ms-mmi-test-in-prod=\"true\"\x1b[0m\n", stderr.String())
 }
 
 func TestExtraHeadersRejectInvalidConfigurationsWithoutEchoingValues(t *testing.T) {

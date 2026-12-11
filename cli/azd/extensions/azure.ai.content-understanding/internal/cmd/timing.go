@@ -8,7 +8,6 @@ import (
 	"context"
 	"fmt"
 	"io"
-	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -16,7 +15,6 @@ import (
 	"azure.ai.content-understanding/internal/cuclient"
 
 	"github.com/azure/azure-dev/cli/azd/pkg/azdext"
-	"github.com/fatih/color"
 	"github.com/spf13/cobra"
 )
 
@@ -59,7 +57,7 @@ func collectCUTiming(ctx context.Context, writer io.Writer, enabled bool) (conte
 		}
 		slices.SortStableFunc(entries, func(a, b cuclient.Timing) int { return cmp.Compare(a.Input, b.Input) })
 		var lines strings.Builder
-		colorize := timingColor(writer)
+		colorize := terminalActionColor(writer)
 		for _, timing := range entries {
 			lines.WriteString(colorize(formatCUTiming(timing)))
 			lines.WriteByte('\n')
@@ -81,16 +79,4 @@ func formatCUTiming(timing cuclient.Timing) string {
 	}
 	return fmt.Sprintf("%s%s call=%.2fs polling=%.2fs total=%.2fs",
 		label, timing.Operation, timing.Call.Seconds(), timing.Polling.Seconds(), (timing.Call + timing.Polling).Seconds())
-}
-
-func timingColor(writer io.Writer) func(string) string {
-	stderr, _ := writer.(*os.File)
-	_, noColor := os.LookupEnv("NO_COLOR")
-	if !azdext.IsInteractiveTerminal(stderr) || noColor {
-		return func(text string) string { return text }
-	}
-	// Use the spinner's bright blue, but let stderr, not stdout, determine color support.
-	blue := color.New(color.FgHiBlue)
-	blue.EnableColor()
-	return func(text string) string { return blue.Sprint(text) }
 }

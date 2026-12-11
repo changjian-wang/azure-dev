@@ -19,19 +19,20 @@ import (
 )
 
 type serviceSession struct {
-	client            cuclient.Client
-	apiVersion        string
-	analyzer          string
-	endpoint          string
-	environment       string
-	models            map[string]string
-	scope             config.ResourceScope
-	sources           map[string]string
-	authentication    string
-	resolveAccount    func(context.Context, string, string, string) (armclient.Account, error)
-	clientForEndpoint func(string) (cuclient.Client, error)
-	confirm           func(context.Context, string) (bool, error)
-	close             func()
+	client             cuclient.Client
+	apiVersion         string
+	analyzer           string
+	endpoint           string
+	environment        string
+	models             map[string]string
+	scope              config.ResourceScope
+	sources            map[string]string
+	authentication     string
+	resolveAccount     func(context.Context, string, string, string) (armclient.Account, error)
+	clientForEndpoint  func(string) (cuclient.Client, error)
+	confirm            func(context.Context, string) (bool, error)
+	extraHeadersNotice func() error
+	close              func()
 }
 
 type sessionFactory func(*cobra.Command, *azdext.ExtensionContext, config.Options) (*serviceSession, error)
@@ -43,7 +44,8 @@ func openServiceSession(
 	if err != nil {
 		return nil, err
 	}
-	notice := runtime.Config.ExtraHeaders.Notice(cmd.ErrOrStderr())
+	diagnostics := cmd.ErrOrStderr()
+	notice := runtime.Config.ExtraHeaders.Notice(diagnostics, terminalActionColor(diagnostics))
 	client, err := runtime.serviceClient(runtime.Config.Endpoint, notice)
 	if err != nil {
 		runtime.Close()
@@ -52,7 +54,8 @@ func openServiceSession(
 	return &serviceSession{
 		client: client, apiVersion: runtime.Config.APIVersion,
 		analyzer: runtime.Config.DefaultAnalyzer, close: runtime.Close,
-		endpoint: runtime.Config.Endpoint, environment: runtime.Config.Environment,
+		extraHeadersNotice: notice,
+		endpoint:           runtime.Config.Endpoint, environment: runtime.Config.Environment,
 		models:  runtime.Config.ModelDeployments,
 		scope:   runtime.Config.Scope,
 		sources: runtime.Config.Sources, authentication: runtime.authentication(),

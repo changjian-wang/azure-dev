@@ -241,26 +241,32 @@ func (c *RESTTransport) UpdateDefaults(
 
 func (c *RESTTransport) Analyze(ctx context.Context, request AnalyzeRequest) (AnalyzeResponse, error) {
 	if err := request.Validate(); err != nil {
-		return AnalyzeResponse{}, err
+		return AnalyzeResponse{}, &AnalysisFailure{Err: err, Retryable: true}
 	}
 	if request.Mode == AnalysisModeInline && c.apiVersion == DefaultAPIVersion {
-		return AnalyzeResponse{}, validationError(
+		err := validationError(
 			"inline_requires_preview", "Inline analysis requires a preview API version.",
 		)
+		return AnalyzeResponse{}, &AnalysisFailure{Err: err, Retryable: true}
 	}
 	contentType, err := validateContentType(request.Input.ContentType)
 	if err != nil {
-		return AnalyzeResponse{}, err
+		return AnalyzeResponse{}, &AnalysisFailure{Err: err, Retryable: true}
 	}
 	var value restclient.AnalyzeResponse
+	var poller *runtime.Poller[restclient.AnalyzeResponse]
 	var submit func(context.Context) (*runtime.Poller[restclient.AnalyzeResponse], error)
 	if request.Input.Body != nil {
 		body := streaming.NopCloser(request.Input.Body)
 		if request.Mode == AnalysisModeInline {
 			value, err = c.client.AnalyzeBinaryInline(ctx, request.AnalyzerID, body, contentType)
 		} else {
+			inputRange := ""
+			if request.FirstPageOnly {
+				inputRange = "1"
+			}
 			submit = func(ctx context.Context) (*runtime.Poller[restclient.AnalyzeResponse], error) {
-				return c.client.BeginAnalyzeBinary(ctx, request.AnalyzerID, body, contentType)
+				return c.client.BeginAnalyzeBinaryRange(ctx, request.AnalyzerID, body, contentType, inputRange)
 			}
 		}
 	} else {
@@ -281,13 +287,50 @@ func (c *RESTTransport) Analyze(ctx context.Context, request AnalyzeRequest) (An
 				if request.Reuse {
 					ctx = policy.WithHTTPHeader(ctx, http.Header{"X-Ms-Analysis-Reuse": {"true"}})
 				}
-				return submit(ctx)
+				started, err := submit(ctx)
+				poller = started
+				return started, err
 			})
 	}
 	if err != nil {
-		return AnalyzeResponse{}, restOperationDomainError(err, "analysis")
+		return AnalyzeResponse{}, c.analysisFailure(err, request.AnalyzerID, poller)
 	}
-	result, err := parseAnalysisResult(value.Result, request.AnalyzerID, c.apiVersion)
+	return c.analyzedResponse(value, request.AnalyzerID)
+}
+
+func (c *RESTTransport) analysisFailure(
+	err error, analyzer string, poller *runtime.Poller[restclient.AnalyzeResponse],
+) error {
+	domain := restOperationDomainError(err, "analysis")
+	if _, terminal := errors.AsType[*restclient.OperationError](err); terminal {
+		return &AnalysisFailure{Err: domain, Retryable: true}
+	}
+	if poller == nil {
+		failure := &AnalysisFailure{Err: domain}
+		if response, ok := errors.AsType[*azcore.ResponseError](err); ok {
+			switch response.StatusCode {
+			case http.StatusBadRequest, http.StatusUnauthorized, http.StatusForbidden, http.StatusNotFound,
+				http.StatusMethodNotAllowed, http.StatusRequestEntityTooLarge, http.StatusUnsupportedMediaType,
+				http.StatusUnprocessableEntity, http.StatusTooManyRequests:
+				failure.Retryable = true
+			}
+		}
+		return failure
+	}
+	if poller.Done() {
+		return domain
+	}
+	return &AnalysisFailure{Err: domain, Resume: func(ctx context.Context) (AnalyzeResponse, error) {
+		value, err := pollUntilDone(ctx, poller, nil, c.pollInterval)
+		if err != nil {
+			return AnalyzeResponse{}, c.analysisFailure(err, analyzer, poller)
+		}
+		return c.analyzedResponse(value, analyzer)
+	}}
+}
+
+func (c *RESTTransport) analyzedResponse(value restclient.AnalyzeResponse, analyzer string) (AnalyzeResponse, error) {
+	result, err := parseAnalysisResult(value.Result, analyzer, c.apiVersion)
 	if err != nil {
 		return AnalyzeResponse{}, err
 	}

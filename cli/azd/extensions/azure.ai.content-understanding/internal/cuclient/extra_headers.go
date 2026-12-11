@@ -95,7 +95,7 @@ func reservedHeader(name string) bool {
 }
 
 // Notice returns a function that reports the headers at most once, even across concurrent CU clients.
-func (h ExtraHeaders) Notice(writer io.Writer) func() error {
+func (h ExtraHeaders) Notice(writer io.Writer, format func(string) string) func() error {
 	return sync.OnceValue(func() error {
 		if len(h.values) == 0 {
 			return nil
@@ -105,7 +105,11 @@ func (h ExtraHeaders) Notice(writer io.Writer) func() error {
 		for _, name := range slices.Sorted(maps.Keys(h.values)) {
 			fmt.Fprintf(&line, " %s=%q", strings.ToLower(name), h.values[name])
 		}
-		if _, err := fmt.Fprintln(writer, line.String()); err != nil {
+		message := line.String()
+		if format != nil {
+			message = format(message)
+		}
+		if _, err := fmt.Fprintln(writer, message); err != nil {
 			return &Error{
 				Kind: ErrorValidation, Code: "extra_headers_notice_failed", Cause: err,
 				Message:    "The CU extra header notice could not be written to stderr.",

@@ -220,6 +220,26 @@ func TestAnalysisSubmissionWireMatrix(t *testing.T) {
 	}
 }
 
+func TestAnalyzeFirstPageOnlyUsesOneAsyncReadSubmission(t *testing.T) {
+	request, submit, _ := analysisSubmission(AnalysisModeAsync, true)
+	request.AnalyzerID = "prebuilt-read"
+	request.FirstPageOnly = true
+	submit.path = "/analyzers/prebuilt-read:analyzeBinary"
+	submit.query.Set("range", "1")
+	client := newWireClient(t, DefaultAPIVersion, submit, wireStep{
+		method: http.MethodGet, path: "/analyzerResults/op1",
+		response: `{"id":"op1","status":"Succeeded","result":{"contents":[]},"usage":{"documentPagesBasic":1}}`,
+	})
+	response, err := client.Analyze(t.Context(), request)
+	require.NoError(t, err)
+	require.NotNil(t, response.Usage)
+	assert.Equal(t, new(int64(1)), response.Usage.DocumentPagesBasic)
+
+	request.Mode = AnalysisModeInline
+	_, err = newWireClient(t, PreviewAPIVersion).Analyze(t.Context(), request)
+	require.ErrorContains(t, err, "requires asynchronous binary input")
+}
+
 func TestAnalysisContentType(t *testing.T) {
 	for _, binary := range []bool{false, true} {
 		t.Run(fmt.Sprintf("binary_%t", binary), func(t *testing.T) {
@@ -459,6 +479,10 @@ func TestAnalysisTerminalFailures(t *testing.T) {
 				client := newWireClient(t, PreviewAPIVersion, steps...)
 				result, err := client.Analyze(t.Context(), request)
 				assert.Empty(t, result)
+				failure, known := errors.AsType[*AnalysisFailure](err)
+				require.True(t, known)
+				assert.True(t, failure.Retryable)
+				assert.Nil(t, failure.Resume)
 				domain, ok := errors.AsType[*Error](err)
 				require.True(t, ok)
 				assert.Equal(t, "OperationCode", domain.Code)
@@ -557,6 +581,43 @@ func TestAnalysisPollingFailures(t *testing.T) {
 				assert.Equal(t, ErrorThrottled, domain.Kind)
 				assert.Equal(t, 24*time.Hour, domain.RetryAfter)
 			}
+		})
+	}
+}
+
+func TestAnalysisChecksExistingOperationAfterPollingError(t *testing.T) {
+	request, submit, _ := analysisSubmission(AnalysisModeAsync, true)
+	terminal := completedAnalysis(DefaultAPIVersion, AnalysisModeAsync)
+	client := newWireClient(t, DefaultAPIVersion, submit,
+		wireStep{method: http.MethodGet, path: "/analyzerResults/op1", status: http.StatusForbidden},
+		wireStep{method: http.MethodGet, path: "/analyzerResults/op1", response: terminal},
+	)
+	ctx, cancel := context.WithCancel(t.Context())
+	response, err := client.Analyze(ctx, request)
+	cancel()
+	assert.Empty(t, response)
+	failure, ok := errors.AsType[*AnalysisFailure](err)
+	require.True(t, ok)
+	assert.False(t, failure.Retryable)
+	require.NotNil(t, failure.Resume)
+	response, err = failure.Resume(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, terminal, string(response.JSON))
+}
+
+func TestAnalysisDistinguishesSubmissionRejectionFromUnknownOutcome(t *testing.T) {
+	for _, status := range []int{http.StatusBadRequest, http.StatusRequestTimeout, http.StatusServiceUnavailable} {
+		t.Run(http.StatusText(status), func(t *testing.T) {
+			request, submit, _ := analysisSubmission(AnalysisModeAsync, true)
+			submit.status = status
+			submit.headers = nil
+			submit.response = `{"error":{"code":"ServiceError"}}`
+			client := newWireClient(t, DefaultAPIVersion, submit)
+			_, err := client.Analyze(t.Context(), request)
+			failure, ok := errors.AsType[*AnalysisFailure](err)
+			require.True(t, ok)
+			assert.Equal(t, status == http.StatusBadRequest, failure.Retryable)
+			assert.Nil(t, failure.Resume)
 		})
 	}
 }

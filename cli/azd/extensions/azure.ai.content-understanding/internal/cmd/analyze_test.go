@@ -38,6 +38,11 @@ type analyzeFake struct {
 	cuclient.Client
 	calls atomic.Int32
 	call  func(context.Context, cuclient.AnalyzeRequest) (cuclient.AnalyzeResponse, error)
+	list  func(context.Context) ([]cuclient.Analyzer, error)
+}
+
+func (f *analyzeFake) ListAnalyzers(ctx context.Context) ([]cuclient.Analyzer, error) {
+	return f.list(ctx)
 }
 
 func (f *analyzeFake) Analyze(ctx context.Context, request cuclient.AnalyzeRequest) (cuclient.AnalyzeResponse, error) {

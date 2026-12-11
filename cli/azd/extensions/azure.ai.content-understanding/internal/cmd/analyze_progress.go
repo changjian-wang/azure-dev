@@ -136,9 +136,17 @@ func analysisTarget(input analysis.Input) string {
 }
 
 func executeAnalysis(
-	ctx context.Context, cmdWriter io.Writer, format string,
+	ctx context.Context, cmdWriter io.Writer, format string, beforeStart func() error,
 	run func(context.Context, func(int, analysis.Input, bool) error) (analysis.Execution, error),
 ) (analysis.Execution, error) {
+	if beforeStart != nil {
+		if err := ctx.Err(); err != nil {
+			return analysis.Execution{}, err
+		}
+		if err := beforeStart(); err != nil {
+			return analysis.Execution{}, err
+		}
+	}
 	file, enabled := progressTerminal(cmdWriter, format)
 	if !enabled {
 		return run(ctx, nil)

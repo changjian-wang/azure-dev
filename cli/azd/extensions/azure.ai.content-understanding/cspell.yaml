@@ -53,6 +53,10 @@ overrides:
   - filename: "internal/exterrors/redact.go"
     words:
       - accountkey
+  - filename: "internal/viewer/{batch,on_demand}.go"
+    words:
+      - azdconfig
+      - viewerstatic
   - filename: "internal/viewer/source*.go"
     words:
       - ftyp

@@ -49,6 +49,10 @@ type Session struct {
 	fieldOrders         FieldOrderStore
 	markdownPreferences *markdownPreferencesStore
 	definitions         *analyzerDefinitions
+	batch               []*batchDocument
+	batchAnalysis       *fileAnalysis
+	onDemand            *onDemandSession
+	storedResult        *storedBatchResult
 	listener            net.Listener
 	server              *http.Server
 	prefix              string
@@ -84,7 +88,18 @@ func prepare(
 
 func prepareSource(
 	ctx context.Context, input analysis.Input, output io.Writer, assets fs.FS,
-) (_ *Session, resultErr error) {
+) (*Session, error) {
+	document, err := prepareDocument(ctx, input)
+	if err != nil {
+		return nil, err
+	}
+	if err := document.listen(ctx, output, assets); err != nil {
+		return nil, errors.Join(err, document.source.Close())
+	}
+	return document, nil
+}
+
+func prepareDocument(ctx context.Context, input analysis.Input) (_ *Session, resultErr error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -114,33 +129,36 @@ func prepareSource(
 	if err != nil {
 		return nil, err
 	}
+	return &Session{
+		source: file, sourceInfo: info, sourceType: contentType,
+		sourcePath: "source/" + filepath.Base(input.Path),
+		labels:     labels, warnings: warnings,
+	}, nil
+}
+
+func (s *Session) listen(ctx context.Context, output io.Writer, assets fs.FS) error {
 	if err := validateAssets(assets); err != nil {
-		return nil, err
+		return err
 	}
 	if err := ctx.Err(); err != nil {
-		return nil, err
+		return err
 	}
 	listener, err := (&net.ListenConfig{}).Listen(ctx, "tcp4", "127.0.0.1:0")
 	if err != nil {
 		if ctx.Err() != nil {
-			return nil, ctx.Err()
+			return ctx.Err()
 		}
-		return nil, localError(exterrors.CodeViewerListenFailed,
+		return localError(exterrors.CodeViewerListenFailed,
 			"The CU Viewer could not reserve a local port.", "Allow loopback networking and retry.")
 	}
-	session := &Session{
-		assets: assets, source: file, sourceInfo: info, sourceType: contentType,
-		sourcePath: "source/" + filepath.Base(input.Path),
-		labels:     labels, warnings: warnings,
-		listener: listener, prefix: "/" + rand.Text() + "/",
-		output: output, open: openBrowser,
-	}
-	session.address = "http://" + listener.Addr().String() + session.prefix
-	session.server = &http.Server{
-		Handler: session, ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 30 * time.Second,
+	s.assets, s.listener, s.prefix = assets, listener, "/"+rand.Text()+"/"
+	s.output, s.open = output, openBrowser
+	s.address = "http://" + listener.Addr().String() + s.prefix
+	s.server = &http.Server{
+		Handler: s, ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 30 * time.Second,
 		ErrorLog: log.New(output, "CU Viewer: ", 0),
 	}
-	return session, nil
+	return nil
 }
 
 // Show publishes the complete response, opens the browser, and waits for cancellation.
@@ -150,32 +168,48 @@ func (s *Session) Show(ctx context.Context, response json.RawMessage, fieldOrder
 
 func (s *Session) show(
 	ctx context.Context, response json.RawMessage, fieldOrders FieldOrderStore,
-) (resultErr error) {
-	if err := ctx.Err(); err != nil {
+) error {
+	data, err := s.documentData(ctx, response, fieldOrders)
+	if err != nil {
 		return err
+	}
+	s.sessionJSON, err = json.Marshal(data)
+	if err != nil {
+		return localError(exterrors.CodeViewerResultInvalid,
+			"The CU Viewer session could not be encoded.", "Retry the analysis with --view.")
+	}
+	return s.servePage(ctx, documentWarnings(data))
+}
+
+type documentSession struct {
+	Source            *string           `json:"source"`
+	ContentSources    map[string]string `json:"contentSources,omitempty"`
+	Name              string            `json:"name"`
+	Result            json.RawMessage   `json:"result,omitempty"`
+	Labels            json.RawMessage   `json:"labels,omitempty"`
+	FieldOrderURL     string            `json:"fieldOrderUrl,omitempty"`
+	ShowLineBreaksURL string            `json:"showLineBreaksUrl,omitempty"`
+	ThemeURL          string            `json:"themeUrl,omitempty"`
+	SchemaURL         string            `json:"schemaUrl,omitempty"`
+	Warnings          []string          `json:"warnings,omitempty"`
+}
+
+func (s *Session) documentData(
+	ctx context.Context, response json.RawMessage, fieldOrders FieldOrderStore,
+) (documentSession, error) {
+	if err := ctx.Err(); err != nil {
+		return documentSession{}, err
 	}
 	if !json.Valid(response) || len(bytes.TrimSpace(response)) == 0 ||
 		bytes.TrimSpace(response)[0] != '{' {
-		return localError(exterrors.CodeViewerResultInvalid,
+		return documentSession{}, localError(exterrors.CodeViewerResultInvalid,
 			"The CU Viewer did not receive a complete analysis response.", "Retry the analysis.")
 	}
-	retry := "Retry the analysis with --view."
 	if !s.sourceUnchanged() {
-		return localError(exterrors.CodeViewerSourceInvalid,
+		return documentSession{}, localError(exterrors.CodeViewerSourceInvalid,
 			"The source changed before the viewer started.", "Keep the source unchanged and retry the command.")
 	}
-	data := struct {
-		Source            *string           `json:"source"`
-		ContentSources    map[string]string `json:"contentSources,omitempty"`
-		Name              string            `json:"name"`
-		Result            json.RawMessage   `json:"result,omitempty"`
-		Labels            json.RawMessage   `json:"labels,omitempty"`
-		FieldOrderURL     string            `json:"fieldOrderUrl,omitempty"`
-		ShowLineBreaksURL string            `json:"showLineBreaksUrl,omitempty"`
-		ThemeURL          string            `json:"themeUrl,omitempty"`
-		SchemaURL         string            `json:"schemaUrl,omitempty"`
-		Warnings          []string          `json:"warnings,omitempty"`
-	}{
+	data := documentSession{
 		Name: s.sourceInfo.Name(), Result: response, Labels: s.labels, Warnings: s.warnings,
 	}
 	if s.sourceType != "" {
@@ -183,7 +217,7 @@ func (s *Session) show(
 	} else if strings.EqualFold(filepath.Ext(s.sourceInfo.Name()), ".zip") {
 		previews, err := newZIPPreviews(ctx, s.source, s.sourceInfo.Size(), response)
 		if err := ctx.Err(); err != nil {
-			return err
+			return documentSession{}, err
 		}
 		if err != nil {
 			data.Warnings = append(data.Warnings,
@@ -214,21 +248,43 @@ func (s *Session) show(
 		} else {
 			data.SchemaURL = "./schema/"
 		}
-		s.server.BaseContext = func(net.Listener) context.Context { return ctx }
 	}
-	var err error
-	s.sessionJSON, err = json.Marshal(data)
-	if err != nil {
-		return localError(exterrors.CodeViewerResultInvalid,
-			"The CU Viewer session could not be encoded.", retry)
+	return data, nil
+}
+
+func documentWarnings(data documentSession) []string {
+	if data.Source == nil && len(data.ContentSources) == 0 && len(data.Warnings) == 0 {
+		return []string{"Source preview unavailable for this file format. Analysis results are still available."}
 	}
+	return data.Warnings
+}
+
+func (s *Session) servePage(ctx context.Context, warnings []string) error {
+	return s.servePageWithWork(ctx, warnings, nil)
+}
+
+func (s *Session) servePageWithWork(
+	ctx context.Context, warnings []string, run func(context.Context) error,
+) (resultErr error) {
+	ctx, cancel := context.WithCancel(ctx)
+	retry := "Retry the analysis with --view."
+	s.server.BaseContext = func(net.Listener) context.Context { return ctx }
 	done := make(chan struct{})
 	var serveErr error
+	var work <-chan error
+	var workErr error
 	go func() {
 		serveErr = s.server.Serve(s.listener)
 		close(done)
 	}()
 	defer func() {
+		cancel()
+		if work != nil {
+			workErr = <-work
+		}
+		if !errors.Is(workErr, ctx.Err()) {
+			resultErr = errors.Join(workErr, resultErr)
+		}
 		resultErr = errors.Join(resultErr, s.Close())
 		<-done
 		if serveErr != nil && !errors.Is(serveErr, http.ErrServerClosed) && !errors.Is(serveErr, net.ErrClosed) {
@@ -251,11 +307,6 @@ func (s *Session) show(
 			"The default browser could not be opened. Local source and saved data were retained.",
 			"Configure a default browser and retry the command.")
 	}
-	warnings := data.Warnings
-	if data.Source == nil && len(data.ContentSources) == 0 && len(warnings) == 0 {
-		warnings = append([]string{"Source preview unavailable for this file format. Analysis results are still available."},
-			warnings...)
-	}
 	for _, warning := range warnings {
 		if _, err := fmt.Fprintln(s.output, "Warning:", warning); err != nil {
 			return localError(exterrors.CodeViewerOutputFailed,
@@ -266,12 +317,21 @@ func (s *Session) show(
 		return localError(exterrors.CodeViewerOutputFailed,
 			"The CU Viewer status could not be written.", "Check the command's diagnostic output destination.")
 	}
-	select {
-	case <-ctx.Done():
-		return ctx.Err()
-	case <-done:
-		return localError(exterrors.CodeViewerServeFailed,
-			"The CU Viewer local service stopped unexpectedly.", retry)
+	if run != nil {
+		finished := make(chan error, 1)
+		work = finished
+		go func() { finished <- run(ctx) }()
+	}
+	for {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-done:
+			return localError(exterrors.CodeViewerServeFailed,
+				"The CU Viewer local service stopped unexpectedly.", retry)
+		case workErr = <-work:
+			work = nil
+		}
 	}
 }
 
@@ -315,6 +375,17 @@ func (s *Session) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
 		http.NotFound(writer, request)
 		return
 	}
+	if s.onDemand != nil && s.serveOnDemand(writer, request, name) {
+		return
+	}
+	if route, ok := strings.CutPrefix(name, "documents/"); ok && len(s.batch) != 0 {
+		s.serveBatchDocument(writer, request, route)
+		return
+	}
+	s.serveResource(writer, request, name)
+}
+
+func (s *Session) serveResource(writer http.ResponseWriter, request *http.Request, name string) {
 	if name == "field-order" && s.fieldOrders != nil {
 		s.serveFieldOrder(writer, request)
 		return
@@ -326,6 +397,9 @@ func (s *Session) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
 	if s.markdownPreferences != nil {
 		switch name {
 		case "show-line-breaks":
+			if len(s.batch) != 0 || s.onDemand != nil {
+				break
+			}
 			serveViewerPreference(writer, request, s.server.ErrorLog, "show-line-breaks", "Show line breaks",
 				"a JSON boolean", s.markdownPreferences.load, decodeShowLineBreaks, s.markdownPreferences.save)
 			return
@@ -357,7 +431,30 @@ func (s *Session) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
 		}
 	}
 	body := s.sessionJSON
-	if name != "session.json" {
+	if name == "session.json" && (s.batchAnalysis != nil || s.onDemand != nil) {
+		var err error
+		if s.onDemand != nil {
+			body, err = s.onDemandJSON()
+		} else {
+			body, err = s.batchAnalysisJSON()
+		}
+		if err != nil {
+			s.server.ErrorLog.Print("The file analysis state could not be encoded.")
+			http.Error(writer, "The file analysis state could not be read.", http.StatusInternalServerError)
+			return
+		}
+	} else if name == "session.json" && s.storedResult != nil {
+		var err error
+		body, err = s.storedResult.readSession()
+		if err != nil {
+			http.Error(writer, err.Error(), http.StatusGone)
+			return
+		}
+	} else if name != "session.json" {
+		if s.assets == nil {
+			http.NotFound(writer, request)
+			return
+		}
 		if name == "" {
 			name = "index.html"
 		}
@@ -506,12 +603,26 @@ func (s *Session) Close() error {
 		if errors.Is(listenerErr, net.ErrClosed) {
 			listenerErr = nil
 		}
-		if errors.Join(serverErr, listenerErr, s.source.Close()) != nil {
+		if errors.Join(serverErr, listenerErr, s.closeSources()) != nil {
 			s.closeErr = localError(exterrors.CodeViewerCloseFailed,
 				"The CU Viewer could not release all local resources.", "Close the viewer command and retry.")
 		}
 	})
 	return s.closeErr
+}
+
+func (s *Session) closeSources() error {
+	var err error
+	if s.source != nil {
+		err = s.source.Close()
+	}
+	for _, document := range s.batch {
+		err = errors.Join(err, document.session.source.Close())
+	}
+	if s.onDemand != nil {
+		err = errors.Join(err, s.onDemand.close())
+	}
+	return err
 }
 
 func localError(code, message, suggestion string) error {

@@ -10,8 +10,9 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
-	"unicode/utf8"
 
 	"azure.ai.content-understanding/internal/analysis"
 	"azure.ai.content-understanding/internal/config"
@@ -24,18 +25,46 @@ import (
 	"github.com/spf13/cobra"
 )
 
-const maxSavedResultBytes = 64 * 1024 * 1024
-
 type analyzeViewer interface {
 	Show(context.Context, json.RawMessage, viewer.FieldOrderStore) error
+	ShowBatch(context.Context, []viewer.BatchResult, viewer.AnalyzerDefinitionLoader) error
+	ShowFileAnalysis(
+		context.Context, analysis.Plan, []string, viewer.AnalyzerDefinitionLoader, viewer.BatchAnalysisRunner,
+	) error
+	ShowOnDemand(context.Context, viewer.OnDemandOptions) error
 	SetAnalyzerDefinitionLoader(id, version string, load viewer.AnalyzerDefinitionLoader)
 	Close() error
 }
 
-type viewerFactory func(context.Context, analysis.Input, io.Writer) (analyzeViewer, error)
+type viewerFactory func(context.Context, []analysis.Input, io.Writer) (analyzeViewer, error)
 
-func prepareViewer(ctx context.Context, input analysis.Input, output io.Writer) (analyzeViewer, error) {
-	return viewer.Prepare(ctx, input, output)
+func prepareViewer(ctx context.Context, inputs []analysis.Input, output io.Writer) (analyzeViewer, error) {
+	if len(inputs) == 0 {
+		return viewer.PrepareOnDemand(ctx, output)
+	}
+	if len(inputs) == 1 {
+		return viewer.Prepare(ctx, inputs[0], output)
+	}
+	return viewer.PrepareBatch(ctx, inputs, output)
+}
+
+func readyViewerAnalyzers(ctx context.Context, client cuclient.Client) ([]string, error) {
+	items, err := client.ListAnalyzers(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var ids []string
+	for _, item := range items {
+		if strings.EqualFold(item.Status, "ready") && cuclient.ValidateAnalyzerID(item.ID) == nil {
+			ids = append(ids, item.ID)
+		}
+	}
+	if len(ids) == 0 {
+		return nil, commandError("no_viewer_analyzers", "No ready analyzers were returned for CU Viewer.",
+			"Choose a CU resource with a ready analyzer, or pass --analyzer with a known analyzer ID.")
+	}
+	slices.Sort(ids)
+	return slices.Compact(ids), nil
 }
 
 func viewerAnalyzerDefinitions(
@@ -65,17 +94,21 @@ func newViewCommand(
 ) *cobra.Command {
 	cmd := newAnalyzeCommand(extCtx, open, openViewer, true)
 	cmd.Use = "view [FILE]"
-	cmd.Short = "Analyze and view one local file"
-	cmd.Long = "Analyze and view one local file, or reopen its saved result.\n\n" +
-		"Equivalent to analyze with --view, --output json, --output-file <FILE>.result.json, " +
+	cmd.Short = "Open CU Viewer or view one local file"
+	cmd.Long = "Open CU Viewer with no inputs, or analyze one local file and view its result.\n\n" +
+		"With no inputs, add files in the browser and download completed JSON results there.\n" +
+		"With a file, equivalent to analyze with --view, --output json, --output-file <FILE>.result.json, " +
 		"--on-existing skip, and --time.\n" +
 		"Override --output, --output-file, or --on-existing; use --time=false to disable timing. " +
 		"Other analyze options also apply, but --view cannot be disabled.\n" +
-		"Only one local file is supported; --source, --url, --pattern, and --recursive cannot be used.\n" +
+		"At most one CLI file is supported; --source, --url, --pattern, and --recursive cannot be used.\n" +
 		"--dry-run, --pretty, and --output-dir also cannot be used.\n" +
 		"A skipped result must be complete successful JSON; if no result exists, analysis may incur charges.\n" +
 		"The local viewer runs until Ctrl+C."
-	cmd.Example = `  azd ai cu view invoice.pdf
+	cmd.Example = `  azd ai cu view
+    Open an empty Viewer and add local files from the browser.
+
+  azd ai cu view invoice.pdf
     Analyze and view one file, or reopen invoice.pdf.result.json if it already exists.
 
   azd ai cu view --file invoice.pdf --analyzer prebuilt-invoice --on-existing reanalyze
@@ -124,23 +157,40 @@ func newViewCommand(
 	return cmd
 }
 
-func discoverViewerInput(ctx context.Context, options analysis.InputOptions) ([]analysis.Input, error) {
-	if len(options.Sources) != 0 || len(options.URLs) != 0 ||
-		options.Pattern != nil || options.Recursive || len(options.Positional)+len(options.Files) != 1 {
+func discoverViewerInputs(ctx context.Context, options analysis.InputOptions, shortcut bool) ([]analysis.Input, error) {
+	count := len(options.Positional) + len(options.Files)
+	if shortcut && count != 1 {
 		return nil, commandError(exterrors.CodeConflictingArguments,
-			"--view requires one local file and cannot be combined with --source, --url, "+
-				"--pattern, --recursive, or multiple inputs.",
-			"Select one local file supported by the analyzer, or omit --view.")
+			"--view requires one local file when used with the view shortcut.",
+			"Use analyze --view with explicit local files to view a batch.")
+	}
+	if len(options.Sources) != 0 || len(options.URLs) != 0 ||
+		options.Pattern != nil || options.Recursive || count == 0 ||
+		(len(options.Positional) != 0 && len(options.Files) != 0) {
+		return nil, commandError(exterrors.CodeConflictingArguments,
+			"--view requires explicit local file inputs and cannot be combined with "+
+				"--source, --url, --pattern, or --recursive.",
+			"Use positional files or repeat --file with analyze --view. The view shortcut accepts only one local file.")
 	}
 	selected := options.Positional
 	if len(options.Files) != 0 {
 		selected = options.Files
 	}
-	input, err := analysis.DiscoverFile(ctx, selected[0])
-	if err != nil {
-		return nil, err
+	inputs := make([]analysis.Input, 0, count)
+	seen := make(map[string]bool, count)
+	for _, path := range selected {
+		input, err := analysis.DiscoverFile(ctx, path)
+		if err != nil {
+			return nil, err
+		}
+		if seen[input.Path] {
+			return nil, commandError("duplicate_input", "The same local file was selected more than once.",
+				"Specify each source file once.")
+		}
+		seen[input.Path] = true
+		inputs = append(inputs, input)
 	}
-	return []analysis.Input{input}, nil
+	return inputs, nil
 }
 
 func viewSkippedAnalysis(
@@ -149,15 +199,10 @@ func viewSkippedAnalysis(
 ) (resultErr error) {
 	ctx := cmd.Context()
 	output := plan.Outputs[0]
-	response, err := localio.ReadBytes(*output.Path, maxSavedResultBytes)
+	response, analyzer, err := viewer.ReadSavedResult(*output.Path)
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
-	if err != nil {
-		return commandError(exterrors.CodeViewerResultInvalid, "The skipped result could not be read.",
-			"Use an existing, readable CU JSON result of at most 64 MiB, or omit --view to only skip analysis.")
-	}
-	analyzer, err := savedResultAnalyzer(response)
 	if err != nil {
 		return err
 	}
@@ -171,7 +216,7 @@ func viewSkippedAnalysis(
 			return fmt.Errorf("write reused result status: %w", err)
 		}
 	}
-	session, err := openViewer(ctx, output.Input, cmd.ErrOrStderr())
+	session, err := openViewer(ctx, []analysis.Input{output.Input}, cmd.ErrOrStderr())
 	if err != nil {
 		return err
 	}
@@ -198,31 +243,78 @@ func viewSkippedAnalysis(
 	return session.Show(ctx, response, fieldOrders)
 }
 
-func savedResultAnalyzer(raw []byte) (string, error) {
-	var response struct {
-		Status string `json:"status"`
-		Result struct {
-			AnalyzerID string `json:"analyzerId"`
-			APIVersion string `json:"apiVersion"`
-			Contents   []struct {
-				Kind string `json:"kind"`
-			} `json:"contents"`
-		} `json:"result"`
+func batchViewerResults(execution analysis.Execution, captured []viewer.BatchResult) []viewer.BatchResult {
+	results := make([]viewer.BatchResult, len(execution.Records))
+	for index, record := range execution.Records {
+		results[index] = batchViewerResult(index, record, captured)
 	}
-	if utf8.Valid(raw) && json.Unmarshal(raw, &response) == nil &&
-		strings.EqualFold(response.Status, "Succeeded") && len(response.Result.Contents) > 0 &&
-		cuclient.ValidateAnalyzerID(response.Result.AnalyzerID) == nil {
-		api := response.Result.APIVersion
-		normalized, versionErr := cuclient.NormalizeAPIVersion(api)
-		hasKinds := true
-		for _, content := range response.Result.Contents {
-			hasKinds = hasKinds && strings.TrimSpace(content.Kind) != ""
+	return results
+}
+
+func batchViewerResult(index int, record analysis.Record, captured []viewer.BatchResult) viewer.BatchResult {
+	switch record.Status {
+	case "succeeded":
+		item := viewer.BatchResult{Analyzer: record.Analyzer}
+		if captured != nil {
+			item.Path, item.Message = captured[index].Path, captured[index].Message
+		} else if record.Output != nil {
+			item.Path = *record.Output
 		}
-		if versionErr == nil && normalized == api && hasKinds {
-			return response.Result.AnalyzerID, nil
+		if item.Path == "" && item.Message == "" {
+			item.Message = "No complete response is available for this file."
+		}
+		return item
+	case "skipped":
+		return viewer.BatchResult{Path: *record.Output, Reused: true}
+	default:
+		return viewer.BatchResult{Message: record.Error}
+	}
+}
+
+func viewSkippedBatch(cmd *cobra.Command, extCtx *azdext.ExtensionContext, plan analysis.Plan, options *analyzeOptions,
+	session analyzeViewer, load viewer.AnalyzerDefinitionLoader,
+) error {
+	analyzer := options.service.DefaultAnalyzer
+	if analyzer == "" {
+		var invalidResult error
+		for _, output := range plan.Outputs {
+			if err := cmd.Context().Err(); err != nil {
+				return err
+			}
+			_, savedAnalyzer, err := viewer.ReadSavedResult(*output.Path)
+			if err != nil {
+				if invalidResult == nil {
+					invalidResult = err
+				}
+				continue
+			}
+			analyzer = savedAnalyzer
+			break
+		}
+		if analyzer == "" {
+			return invalidResult
 		}
 	}
-	return "", commandError(exterrors.CodeViewerResultInvalid,
-		"The saved response is not a complete successful analysis with an analyzer, API version, and content.",
-		"Select the full JSON saved by analyze --output json, without an extra wrapper or edits.")
+	execution, err := analysis.Execute(cmd.Context(), nil, plan, analysis.RunOptions{
+		Analyzer: analyzer, Mode: cuclient.AnalysisModeAsync, Concurrency: options.concurrency, Usage: options.usage,
+	})
+	if err != nil {
+		return err
+	}
+	if err := writeAnalyzeResult(cmd, extCtx.OutputFormat, execution, options.pretty); err != nil {
+		return err
+	}
+	return session.ShowBatch(cmd.Context(), batchViewerResults(execution, nil), load)
+}
+
+func captureBatchResponse(directory string, captured []viewer.BatchResult) func(int, json.RawMessage) {
+	return func(index int, response json.RawMessage) {
+		// Markdown output remains unchanged; keep its original response only for this Viewer session.
+		path := filepath.Join(directory, strconv.Itoa(index+1)+".json")
+		if err := localio.Write(path, response, false); err != nil {
+			captured[index].Message = "The complete response could not be staged for CU Viewer."
+			return
+		}
+		captured[index].Path = path
+	}
 }

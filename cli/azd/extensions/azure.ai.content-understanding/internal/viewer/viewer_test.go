@@ -14,11 +14,13 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
 
+	"azure.ai.content-understanding/internal/analysis"
 	"azure.ai.content-understanding/internal/cuclient"
 	"azure.ai.content-understanding/internal/exterrors"
 
@@ -28,6 +30,213 @@ import (
 )
 
 const viewerResponse = `{"status":"Succeeded","result":{"contents":[]},"future":9007199254740993}`
+
+func TestBatchViewerKeepsDocumentsAndFailuresSeparate(t *testing.T) {
+	t.Setenv("AZD_CONFIG_DIR", t.TempDir())
+	first := localInput(t, "same.pdf", []byte("%PDF-1.7\nfirst document"))
+	second := localInput(t, "same.pdf", []byte("%PDF-1.7\nsecond document"))
+	third := localInput(t, "damaged.pdf", []byte("%PDF-1.7"))
+	preferences := &markdownPreferencesStore{path: filepath.Join(t.TempDir(), "config.json")}
+	batch, err := prepareBatch(t.Context(), []analysis.Input{first, second, third}, io.Discard, testAssets(), preferences)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, batch.Close()) })
+	const body1 = `{"status":"Succeeded","result":{"apiVersion":"2027-01-01","analyzerId":"prebuilt-invoice",` +
+		`"contents":[{"kind":"document","sample":"first"}]}}`
+	const body2 = `{"status":"Succeeded","result":{"apiVersion":"2027-01-01","analyzerId":"prebuilt-layout",` +
+		`"contents":[{"kind":"document","sample":"second"}]}}`
+	results := t.TempDir()
+	path1 := filepath.Join(results, "1.json")
+	path2 := filepath.Join(results, "2.json")
+	path3 := filepath.Join(results, "3.json")
+	require.NoError(t, os.WriteFile(path1, []byte(body1), 0o600))
+	require.NoError(t, os.WriteFile(path2, []byte(body2), 0o600))
+	require.NoError(t, os.WriteFile(path3, []byte(`{"status":"Failed"}`), 0o600))
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	batch.open = func(_ context.Context, address string, _ io.Writer) error {
+		client := &http.Client{Timeout: 5 * time.Second}
+		response, body := viewerRequest(t, client, http.MethodGet, address+"session.json", nil)
+		require.Equal(t, http.StatusOK, response.StatusCode)
+		require.NotContains(t, string(body), `"sample"`)
+		var index struct {
+			Files    []batchEntry
+			ThemeURL string
+		}
+		require.NoError(t, json.Unmarshal(body, &index))
+		require.Equal(t, "./theme", index.ThemeURL)
+		themeURL, err := url.JoinPath(address, index.ThemeURL)
+		require.NoError(t, err)
+		request, err := http.NewRequestWithContext(ctx, http.MethodPut, themeURL, strings.NewReader(`"dark"`))
+		require.NoError(t, err)
+		request.Header.Set("Content-Type", "application/json")
+		themeResponse, err := client.Do(request)
+		require.NoError(t, err)
+		require.NoError(t, themeResponse.Body.Close())
+		assert.Equal(t, http.StatusNoContent, themeResponse.StatusCode)
+		response, body = viewerRequest(t, client, http.MethodGet, address+"documents/2/theme", nil)
+		assert.Equal(t, http.StatusOK, response.StatusCode)
+		assert.JSONEq(t, `"dark"`, string(body))
+		require.Len(t, index.Files, 3)
+		assert.Equal(t, "ready", index.Files[0].Status)
+		assert.Equal(t, "reused", index.Files[1].Status)
+		assert.Equal(t, "same.pdf", index.Files[0].Name)
+		assert.Equal(t, "same.pdf", index.Files[1].Name)
+		assert.NotEqual(t, index.Files[0].Directory, index.Files[1].Directory)
+		assert.Equal(t, "unavailable", index.Files[2].Status)
+		assert.Contains(t, index.Files[2].Message, "not a complete successful analysis")
+		for i, want := range []struct{ result, source string }{{body1, "first document"}, {body2, "second document"}} {
+			document := address + "documents/" + strconv.Itoa(i+1) + "/"
+			response, body = viewerRequest(t, client, http.MethodGet, document+"session.json", nil)
+			require.Equal(t, http.StatusOK, response.StatusCode)
+			var detail documentSession
+			require.NoError(t, json.Unmarshal(body, &detail))
+			require.NotNil(t, detail.Source)
+			assert.JSONEq(t, want.result, string(detail.Result))
+			response, body = viewerRequest(t, client, http.MethodGet, document+strings.TrimPrefix(*detail.Source, "./"), nil)
+			assert.Equal(t, http.StatusOK, response.StatusCode)
+			assert.Equal(t, "%PDF-1.7\n"+want.source, string(body))
+		}
+		response, _ = viewerRequest(t, client, http.MethodGet, address+"documents/3/session.json", nil)
+		assert.Equal(t, http.StatusNotFound, response.StatusCode)
+		require.NoError(t, os.WriteFile(path1, []byte(body2), 0o600))
+		response, _ = viewerRequest(t, client, http.MethodGet, address+"documents/1/session.json", nil)
+		assert.Equal(t, http.StatusGone, response.StatusCode)
+		cancel()
+		return nil
+	}
+	require.ErrorIs(t, batch.ShowBatch(ctx, []BatchResult{
+		{Path: path1, Analyzer: "prebuilt-invoice"},
+		{Path: path2, Reused: true},
+		{Path: path3, Reused: true},
+	}, nil), context.Canceled)
+}
+
+func TestFileAnalysisRejectsRepeatedSubmissionsAndSuggestsOnlyForMatchingFormats(t *testing.T) {
+	t.Setenv("AZD_CONFIG_DIR", t.TempDir())
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	inputs := []analysis.Input{
+		localInput(t, "saved.pdf", []byte("%PDF-1.7\nsaved")),
+		localInput(t, "first.pdf", []byte("%PDF-1.7\nfirst")),
+		localInput(t, "next.pdf", []byte("%PDF-1.7\nnext")),
+		localInput(t, "other.png", []byte{137, 80, 78, 71, 13, 10, 26, 10}),
+	}
+	batch, err := prepareBatch(ctx, inputs, io.Discard, testAssets(), nil)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, batch.Close()) })
+	dir := t.TempDir()
+	plan := analysis.Plan{Existing: "skip"}
+	for i, input := range inputs {
+		plan.Outputs = append(plan.Outputs,
+			analysis.Output{Input: input, Path: new(filepath.Join(dir, strconv.Itoa(i)+".json")), Skipped: i == 0})
+	}
+	const saved = `{"status":"Succeeded","result":{"apiVersion":"2027-01-01",` +
+		`"analyzerId":"custom","contents":[{"kind":"document"}]}}`
+	require.NoError(t, os.WriteFile(*plan.Outputs[0].Path, []byte(saved), 0o600))
+
+	opened, started := make(chan string, 1), make(chan analysis.SelectedInput, len(inputs))
+	allowFinish, published := make(chan struct{}), make(chan struct{}, 1)
+	batch.open = func(_ context.Context, address string, _ io.Writer) error {
+		opened <- address
+		return nil
+	}
+	done := make(chan error, 1)
+	go func() {
+		done <- batch.ShowFileAnalysis(ctx, plan, []string{"custom", "prebuilt-layout"}, nil,
+			func(ctx context.Context, selected <-chan analysis.SelectedInput, publish func(int, BatchResult)) error {
+				for {
+					select {
+					case <-ctx.Done():
+						return ctx.Err()
+					case job, ok := <-selected:
+						if !ok {
+							return nil
+						}
+						started <- job
+						select {
+						case <-ctx.Done():
+							return ctx.Err()
+						case <-allowFinish:
+						}
+						path := *plan.Outputs[job.Index].Path
+						if err := os.WriteFile(path, []byte(saved), 0o600); err != nil {
+							return err
+						}
+						publish(job.Index, BatchResult{Path: path, Analyzer: job.Analyzer})
+						published <- struct{}{}
+					}
+				}
+			})
+	}()
+	var address string
+	select {
+	case address = <-opened:
+	case err := <-done:
+		t.Fatalf("Viewer stopped before opening: %v", err)
+	case <-ctx.Done():
+		t.Fatal("Viewer did not open")
+	}
+	client := &http.Client{Timeout: 3 * time.Second}
+	loadFiles := func() []batchEntry {
+		t.Helper()
+		response, body := viewerRequest(t, client, http.MethodGet, address+"session.json", nil)
+		require.Equal(t, http.StatusOK, response.StatusCode)
+		var index struct{ Files []batchEntry }
+		require.NoError(t, json.Unmarshal(body, &index))
+		require.Len(t, index.Files, len(inputs))
+		return index.Files
+	}
+	post := func(file, analyzer, origin string, expected int) {
+		t.Helper()
+		request, err := http.NewRequestWithContext(ctx, http.MethodPost, address+"documents/"+file+"/analyze",
+			strings.NewReader(strconv.Quote(analyzer)))
+		require.NoError(t, err)
+		request.Header.Set("Content-Type", "application/json")
+		request.Header.Set("Origin", origin)
+		response, err := client.Do(request)
+		require.NoError(t, err)
+		require.NoError(t, response.Body.Close())
+		require.Equal(t, expected, response.StatusCode)
+	}
+	files := loadFiles()
+	require.Equal(t, "reused", files[0].Status)
+	require.Equal(t, "pending", files[1].Status)
+	require.Empty(t, files[2].SuggestedAnalyzer)
+	response, _ := viewerRequest(t, client, http.MethodGet, address+"documents/2/session.json", nil)
+	assert.Equal(t, http.StatusNotFound, response.StatusCode)
+	assert.Empty(t, started, "viewing pending files does not schedule analysis")
+	post("1", "custom", "", http.StatusConflict)
+	post("2", "unlisted", "", http.StatusBadRequest)
+	post("2", "custom", "https://unrelated.example", http.StatusForbidden)
+	post("2", "custom", "", http.StatusAccepted)
+	post("2", "prebuilt-layout", "", http.StatusConflict)
+	select {
+	case job := <-started:
+		assert.Equal(t, analysis.SelectedInput{Index: 1, Analyzer: "custom"}, job)
+	case <-ctx.Done():
+		t.Fatal("the selected job was not received")
+	}
+	assert.Equal(t, "analyzing", loadFiles()[1].Status)
+	close(allowFinish)
+	select {
+	case <-published:
+	case <-ctx.Done():
+		t.Fatal("the selected result was not published")
+	}
+	files = loadFiles()
+	assert.Equal(t, "ready", files[1].Status)
+	assert.Equal(t, "custom", files[2].SuggestedAnalyzer)
+	assert.Empty(t, files[3].SuggestedAnalyzer)
+	post("2", "custom", "", http.StatusConflict)
+	require.NoError(t, os.WriteFile(*plan.Outputs[2].Path, []byte(saved), 0o600))
+	post("3", "custom", "", http.StatusConflict)
+	assert.Contains(t, loadFiles()[2].Message, "A result now exists")
+	response, _ = viewerRequest(t, client, http.MethodGet, address+"documents/2/session.json", nil)
+	assert.Equal(t, http.StatusOK, response.StatusCode)
+	assert.Empty(t, started, "rejected requests do not enqueue additional analysis")
+	cancel()
+	require.ErrorIs(t, <-done, context.Canceled)
+}
 
 func testSession(t *testing.T, output io.Writer) *Session {
 	t.Helper()

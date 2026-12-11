@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -28,26 +29,27 @@ import (
 )
 
 type analyzeOptions struct {
-	service     config.Options
-	input       analysis.InputOptions
-	output      analysis.OutputOptions
-	pattern     string
-	concurrency int
-	pollingMS   int
-	inline      bool
-	reuse       bool
-	usage       bool
-	dryRun      bool
-	yes         bool
-	pretty      bool
-	view        bool
-	timing      bool
+	service      config.Options
+	input        analysis.InputOptions
+	output       analysis.OutputOptions
+	pattern      string
+	concurrency  int
+	pollingMS    int
+	inline       bool
+	reuse        bool
+	usage        bool
+	dryRun       bool
+	yes          bool
+	pretty       bool
+	view         bool
+	viewShortcut bool
+	timing       bool
 }
 
 func newAnalyzeCommand(
 	extCtx *azdext.ExtensionContext, open sessionFactory, openViewer viewerFactory, viewShortcut bool,
 ) *cobra.Command {
-	options := &analyzeOptions{}
+	options := &analyzeOptions{viewShortcut: viewShortcut}
 	existingDefault, outputDefault := "", ""
 	if viewShortcut {
 		existingDefault, outputDefault = "skip", "json"
@@ -63,8 +65,11 @@ func newAnalyzeCommand(
 			"Use --output json for complete JSON, or --dry-run to inspect the plan without service calls.\n" +
 			"Use --reuse to request best-effort service-side reuse with async analysis. " +
 			"Use --usage to also show billed usage, excluding confirmed reused results.\n" +
-			"Use --view for one local file supported by the selected analysis API and analyzer, including ZIP. " +
+			"Use --view for explicit local files supported by the selected analysis API and analyzer, including ZIP. " +
 			"The browser uses the complete response, independently of output format. " +
+			"For a batch, the Viewer opens a collapsible file list alongside the source and result. " +
+			"In a terminal without --analyzer or --no-prompt, choose an analyzer and start each pending file in Viewer. " +
+			"Without inputs, --view opens an empty Viewer where you can add files and download their JSON results. " +
 			"Formats without a preview still show analysis results. For PDFs, an adjacent <PDF>.labels.json is loaded automatically. " +
 			"The local viewer runs until Ctrl+C.\n" +
 			"When an existing result is skipped, --view opens the saved JSON at the planned output path " +
@@ -94,6 +99,12 @@ func newAnalyzeCommand(
   azd ai cu analyze invoice.pdf --analyzer prebuilt-invoice --view
     Analyze and view a local file; compare an adjacent invoice.pdf.labels.json when present.
 
+  azd ai cu analyze first.pdf second.pdf --view --output json
+    Analyze local files and switch between their results in one Viewer session.
+
+  azd ai cu analyze --view
+    Open the Viewer, add local files, and analyze them individually.
+
   azd ai cu analyze my-files.zip --view
     Analyze one ZIP and preview supported outer members or PDFs in one nested ZIP.
 
@@ -101,7 +112,9 @@ func newAnalyzeCommand(
     --output json --output-file invoice.pdf.result.json --on-existing skip
     Open existing JSON without reanalyzing, or analyze once and save the result if the file is absent.`,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return exterrors.FromError(runAnalyzeCommand(cmd, extCtx, open, openViewer, options, args))
+			stdin, _ := cmd.InOrStdin().(*os.File)
+			return exterrors.FromError(runAnalyzeCommand(cmd, extCtx, open, openViewer, options, args,
+				azdext.IsInteractiveTerminal(stdin)))
 		},
 	}
 	flags := cmd.Flags()
@@ -136,7 +149,7 @@ func newAnalyzeCommand(
 		"Async polling interval in milliseconds (%d-%d) without a service retry-after header (default: CU_POLLING_MS or %d)",
 		minPollingMS, maxPollingMS, cuclient.DefaultPollInterval.Milliseconds()))
 	flags.BoolVar(&options.view, "view", viewShortcut,
-		"View results for one local file, with preview when supported; keep the viewer running until Ctrl+C")
+		"View results for local files, or add files in the Viewer when no inputs are given")
 	return azdext.RegisterFlagOptions(cmd, azdext.FlagOptions{
 		Name: "output", AllowedValues: []string{"default", "markdown", "json"},
 		Default: outputDefault,
@@ -146,7 +159,7 @@ func newAnalyzeCommand(
 
 func runAnalyzeCommand(
 	cmd *cobra.Command, extCtx *azdext.ExtensionContext, open sessionFactory, openViewer viewerFactory,
-	options *analyzeOptions, args []string,
+	options *analyzeOptions, args []string, interactive bool,
 ) (resultErr error) {
 	ctx := cmd.Context()
 	if err := ctx.Err(); err != nil {
@@ -214,9 +227,16 @@ func runAnalyzeCommand(
 		return err
 	}
 	options.service.PollInterval = pollInterval
+	input := options.input
+	if options.view && len(args)+len(input.Files)+len(input.Sources)+len(input.URLs) == 0 &&
+		input.Pattern == nil && !input.Recursive {
+		return runOnDemand(cmd, extCtx, open, openViewer, options)
+	}
 	discover := analysis.Discover
 	if options.view {
-		discover = discoverViewerInput
+		discover = func(ctx context.Context, input analysis.InputOptions) ([]analysis.Input, error) {
+			return discoverViewerInputs(ctx, input, options.viewShortcut)
+		}
 	}
 	inputs, err := discover(ctx, options.input)
 	if err != nil {
@@ -239,15 +259,37 @@ func runAnalyzeCommand(
 		return err
 	}
 	var view analyzeViewer
+	batch := options.view && len(inputs) > 1
+	fileAnalysis := batch && interactive && !extCtx.NoPrompt && !cmd.Flags().Changed("analyzer")
+	var captured []viewer.BatchResult
+	var onResponse func(int, json.RawMessage)
 	if options.view {
-		if plan.Outputs[0].Skipped {
+		if !batch && plan.Outputs[0].Skipped {
 			return viewSkippedAnalysis(cmd, extCtx, open, plan, options, openViewer)
 		}
-		view, err = openViewer(ctx, inputs[0], cmd.ErrOrStderr())
+		view, err = openViewer(ctx, inputs, cmd.ErrOrStderr())
 		if err != nil {
 			return err
 		}
 		defer func() { resultErr = errors.Join(resultErr, view.Close()) }()
+		if batch {
+			allSkipped := !slices.ContainsFunc(plan.Outputs, func(output analysis.Output) bool { return !output.Skipped })
+			if allSkipped {
+				return viewSkippedBatch(cmd, extCtx, plan, options, view,
+					viewerAnalyzerDefinitions(extCtx, open, options.service, cmd.ErrOrStderr(), nil))
+			}
+			if options.output.LLMInput {
+				directory, err := os.MkdirTemp("", "cu-viewer-results-")
+				if err != nil {
+					return commandError(exterrors.CodeViewerResultInvalid,
+						"A local staging directory for Viewer results could not be created.",
+						"Check temporary-directory access or use --output json.")
+				}
+				defer func() { resultErr = errors.Join(resultErr, os.RemoveAll(directory)) }()
+				captured = make([]viewer.BatchResult, len(inputs))
+				onResponse = captureBatchResponse(directory, captured)
+			}
+		}
 	}
 	if !options.dryRun && len(inputs) > 50 && !options.yes && extCtx.NoPrompt {
 		return commandError("confirmation_required", "Analyzing more than 50 inputs requires cost confirmation.",
@@ -266,25 +308,24 @@ func runAnalyzeCommand(
 		return err
 	}
 	var fieldOrders viewer.FieldOrderStore
-	if view != nil {
+	if view != nil && !batch {
 		fieldOrders, err = viewer.NewFieldOrderStore(session.analyzer)
 		if err != nil {
 			return err
 		}
 	}
-	mode := cuclient.AnalysisModeAsync
-	if options.inline {
-		if session.apiVersion == cuclient.DefaultAPIVersion {
-			return commandError("inline_requires_preview", "Inline analysis requires a preview API version.",
-				"Select a YYYY-MM-DD-preview API version or omit --inline.")
-		}
-		mode = cuclient.AnalysisModeInline
+	mode, err := analysisMode(options.inline, session.apiVersion)
+	if err != nil {
+		return err
 	}
 	if options.dryRun {
 		return writeAnalyzeJSON(cmd, plan.Preview(session.analyzer), options.pretty)
 	}
 	if len(inputs) > 50 && !options.yes {
 		message := fmt.Sprintf("Analyze %d inputs with '%s'? This may incur cost.", len(inputs), session.analyzer)
+		if fileAnalysis {
+			message = fmt.Sprintf("Allow analyzing up to %d files from Viewer? This may incur cost.", len(inputs))
+		}
 		confirmed, err := session.confirm(ctx, message)
 		if err != nil {
 			return err
@@ -295,34 +336,74 @@ func runAnalyzeCommand(
 			}
 		}
 	}
-	timingCtx, flushTiming := collectCUTiming(ctx, cmd.ErrOrStderr(), options.timing)
 	progressWriter, progressFormat := cmd.OutOrStdout(), extCtx.OutputFormat
 	if view != nil {
 		// Viewer runs print status to stderr, so progress there cannot corrupt structured stdout.
 		progressWriter, progressFormat = cmd.ErrOrStderr(), "default"
 	}
-	execution, err := executeAnalysis(timingCtx, progressWriter, progressFormat,
-		func(ctx context.Context, progress func(int, analysis.Input, bool) error) (analysis.Execution, error) {
-			return analysis.Execute(ctx, session.client, plan, analysis.RunOptions{
-				Analyzer: session.analyzer, Mode: mode, Concurrency: options.concurrency, Usage: options.usage,
-				Reuse: options.reuse, Progress: progress, CaptureResponse: options.view,
+	var beforeAnalysis func() error
+	if !fileAnalysis && slices.ContainsFunc(plan.Outputs, func(output analysis.Output) bool { return !output.Skipped }) {
+		beforeAnalysis = session.extraHeadersNotice
+	}
+	run := func(ctx context.Context, selections <-chan analysis.SelectedInput, onRecord func(int, analysis.Record),
+	) (analysis.Execution, error) {
+		timingCtx, flushTiming := collectCUTiming(ctx, cmd.ErrOrStderr(), options.timing)
+		execution, err := executeAnalysis(timingCtx, progressWriter, progressFormat, beforeAnalysis,
+			func(ctx context.Context, progress func(int, analysis.Input, bool) error) (analysis.Execution, error) {
+				return analysis.Execute(ctx, session.client, plan, analysis.RunOptions{
+					Analyzer: session.analyzer, Mode: mode, Concurrency: options.concurrency, Usage: options.usage,
+					Reuse: options.reuse, Progress: progress, CaptureResponse: options.view && !batch,
+					OnResponse: onResponse, Selected: selections, OnRecord: onRecord,
+				})
 			})
-		})
-	flushTiming()
-	if options.reuse {
-		err = errors.Join(err, writeAnalyzeReuse(cmd.ErrOrStderr(), inputs, execution))
+		flushTiming()
+		if options.reuse {
+			err = errors.Join(err, writeAnalyzeReuse(cmd.ErrOrStderr(), inputs, execution))
+		}
+		return execution, err
 	}
-	if err != nil {
-		return err
-	}
-	if err := writeAnalyzeResult(cmd, extCtx.OutputFormat, execution, options.pretty); err != nil {
-		return err
-	}
+	var load viewer.AnalyzerDefinitionLoader
 	if view != nil {
 		serviceOptions := options.service
 		serviceOptions.Endpoint = session.endpoint
+		load = viewerAnalyzerDefinitions(extCtx, open, serviceOptions, cmd.ErrOrStderr(), session)
+	}
+	if fileAnalysis {
+		analyzers, err := readyViewerAnalyzers(ctx, session.client)
+		if err != nil {
+			return err
+		}
+		return view.ShowFileAnalysis(ctx, plan, analyzers, load,
+			func(ctx context.Context, selected <-chan analysis.SelectedInput, publish func(int, viewer.BatchResult)) error {
+				execution, err := run(ctx, selected, func(index int, record analysis.Record) {
+					publish(index, batchViewerResult(index, record, captured))
+				})
+				if err != nil {
+					return err
+				}
+				return writeAnalyzeResult(cmd, extCtx.OutputFormat, execution, options.pretty)
+			})
+	}
+	execution, err := run(ctx, nil, nil)
+	if err != nil {
+		analysisError, partial := errors.AsType[*cuclient.Error](err)
+		if !batch || !partial || analysisError.Code != "analysis_failed" || ctx.Err() != nil ||
+			!slices.ContainsFunc(execution.Records, func(record analysis.Record) bool { return record.Status != "failed" }) {
+			return err
+		}
+	} else if err := writeAnalyzeResult(cmd, extCtx.OutputFormat, execution, options.pretty); err != nil {
+		return err
+	}
+	if view != nil {
+		if batch {
+			viewErr := view.ShowBatch(ctx, batchViewerResults(execution, captured), load)
+			if err != nil && ctx.Err() != nil && errors.Is(viewErr, ctx.Err()) {
+				return err
+			}
+			return errors.Join(err, viewErr)
+		}
 		view.SetAnalyzerDefinitionLoader(session.analyzer, session.apiVersion,
-			viewerAnalyzerDefinitions(extCtx, open, serviceOptions, cmd.ErrOrStderr(), session))
+			load)
 		err := view.Show(ctx, execution.Response, fieldOrders)
 		if err != nil && ctx.Err() == nil {
 			_, diagnosticErr := fmt.Fprintln(cmd.ErrOrStderr(),
@@ -336,10 +417,24 @@ func runAnalyzeCommand(
 	return nil
 }
 
+func analysisMode(inline bool, apiVersion string) (cuclient.AnalysisMode, error) {
+	if !inline {
+		return cuclient.AnalysisModeAsync, nil
+	}
+	if apiVersion == cuclient.DefaultAPIVersion {
+		return "", commandError("inline_requires_preview", "Inline analysis requires a preview API version.",
+			"Select a YYYY-MM-DD-preview API version or omit --inline.")
+	}
+	return cuclient.AnalysisModeInline, nil
+}
+
 func writeAnalyzeReuse(writer io.Writer, inputs []analysis.Input, result analysis.Execution) error {
 	for index, record := range result.Records {
 		if record.Reuse == "" {
 			continue
+		}
+		if index >= len(inputs) {
+			return errors.New("Analysis reuse status has no matching input.")
 		}
 		if _, err := fmt.Fprintf(writer, "Input %d (%s): %s\n", index+1, analysisTarget(inputs[index]), record.Reuse); err != nil {
 			return fmt.Errorf("write analysis reuse status: %w", err)

@@ -160,7 +160,7 @@ func TestAnalysisProgressRedirected(t *testing.T) {
 	for _, writer := range []io.Writer{file, write, &buffer} {
 		for _, format := range []string{"default", "json", "none"} {
 			called := false
-			_, err := executeAnalysis(t.Context(), writer, format,
+			_, err := executeAnalysis(t.Context(), writer, format, nil,
 				func(_ context.Context, progress func(int, analysis.Input, bool) error) (analysis.Execution, error) {
 					called = true
 					assert.Nil(t, progress)
@@ -176,6 +176,26 @@ func TestAnalysisProgressRedirected(t *testing.T) {
 	assert.Zero(t, info.Size())
 }
 
+func TestAnalysisNoticePrecedesProgressAndIsNotRepeatedByTransport(t *testing.T) {
+	t.Setenv("NO_COLOR", "1")
+	var terminal bytes.Buffer
+	headers, err := cuclient.ParseExtraHeaders(`{"X-Test-Tag":"demo"}`)
+	require.NoError(t, err)
+	notice := headers.Notice(&terminal, nil)
+	_, err = executeAnalysis(t.Context(), &terminal, "default", notice,
+		func(ctx context.Context, _ func(int, analysis.Input, bool) error) (analysis.Execution, error) {
+			progress := newAnalysisProgress(ctx, &terminal, 80)
+			updateErr := progress.update(0, analysis.Input{Path: "invoice.pdf"}, true)
+			noticeErr := notice()
+			return analysis.Execution{}, errors.Join(updateErr, noticeErr, progress.stop())
+		})
+	require.NoError(t, err)
+	text := terminal.String()
+	assert.True(t, strings.HasPrefix(text, "CU extra headers: x-test-tag=\"demo\"\n\r\x1b[2K"))
+	assert.Contains(t, text, "Analyzing invoice.pdf...")
+	assert.Equal(t, 1, strings.Count(text, "CU extra headers:"))
+}
+
 func TestAnalysisProgressTTY(t *testing.T) {
 	terminal, err := os.OpenFile("/dev/tty", os.O_RDWR, 0)
 	if err != nil {
@@ -188,7 +208,7 @@ func TestAnalysisProgressTTY(t *testing.T) {
 	}
 	_, enabled := progressTerminal(terminal, "default")
 	require.True(t, enabled)
-	_, err = executeAnalysis(t.Context(), terminal, "default",
+	_, err = executeAnalysis(t.Context(), terminal, "default", nil,
 		func(_ context.Context, progress func(int, analysis.Input, bool) error) (analysis.Execution, error) {
 			require.NotNil(t, progress)
 			require.NoError(t, progress(0, analysis.Input{Path: "invoice.pdf"}, true))

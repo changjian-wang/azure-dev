@@ -8,32 +8,39 @@ not served to the browser.
 ## Current source
 
 - Repository: cu-viewer.
-- Source commit: `19ba9beabf5386145f7a5d212bea1004cde1764d` on `feature/cu-analyze-view`.
-- Included changes: The Viewer reads `2027-01-01` document results without dropping support for earlier versions.
+- Source: `7721d292e8bf5becaf958e1a38f70052a62cc6c7` on `feature/cu-analyze-view`.
+- Included changes: Batch sessions have a collapsible, compact Files list with file-type icons using the ZIP contents palette, name and directory search, match counts, and a Reused badge for previously saved results. The Viewer loads one document and result at a time. Single-document sessions keep their previous layout.
+  Both Files layouts hide the scrollbar and show a page-down button when more files are below. The expanded button spans the file rows. The collapsed rail keeps the file icons clickable, with full filenames on hover and a Theme popup at the bottom.
+  Interactive batches without a CLI analyzer show a source-pane card with the file-type icon, analyzer selection and any suggestion, and an Analyze file button. File navigation does not submit analysis.
+  Empty on-demand sessions accept local files through the picker or drag and drop, then offer a full JSON download for each completed analysis. A completed file's More actions button and context menu open the same compact Change analyzer menu beside the row. The previous result stays available until a replacement succeeds.
+  A confirmed first failure keeps the staged file and analyzer card for an explicit retry. If the result is uncertain, Check analysis status can continue polling the original operation without resubmitting.
+  Pending PDFs check local text layers in bounded batches, including long PDFs. A consistent invoice or receipt can get a specialized recommendation; mixed documents and multi-page bank statements can get Layout. For a single-page scan or PNG/JPEG, Get recommendation explicitly submits one page of Azure OCR, separate from field extraction.
+  Change analyzer can suggest an available analyzer for a clear, single-page English receipt or invoice using the saved OCR or Markdown. Use recommendation fills the selector without submitting.
+  The Viewer reads `2027-01-01` document results without dropping support for earlier versions.
   The `contents` button opens a keyboard-accessible file tree with names, icons, and original zero-based indices. Folder groups are not selectable; the active or hovered entry's full path appears below the tree.
   When the selected content has no source preview, its Markdown appears under an orange-on-dark-gray `Source preview unavailable. Showing Markdown.` banner, without the source toolbar or a duplicate Markdown tab. If no Markdown was returned, the banner only reports that the source preview is unavailable. For ZIP sessions the Viewer loads only the preview URL matching the selected content path, when present.
   Markdown retains safe table captions and wraps ordinary tables to the pane width. Tables that do not fit remain horizontally scrollable.
   Inline LaTeX in prose and table cells renders as MathML in the bundled Markdown worker. Copying a formula keeps single-line LaTeX in plain text and complete MathML in rich text. Ordinary dollar amounts, escaped dollars, and code remain literal.
   Markdown can show soft line breaks and remembers the preference across Viewer sessions and extension reinstallations. Hover and text selection highlight the corresponding source words without moving the source; the locator pins both sides and only moves the source when needed. Search follows the active match without changing source zoom and expands only the disclosures hiding that match.
   With the Markdown tab open, hovering the document preview marks the source region and highlights the matching Markdown. The Show line breaks setting selects paragraph or OCR line highlighting in both panes. The current Markdown page scrolls only when its match is outside the visible area; the source, pages, tabs, and pinned selections do not change. Dark mode retains the purple hover palette with stronger contrast.
-  Source settings offers Follow system, Light, and Dark themes. User overrides persist across sessions without changing the rendered document colors.
+  Batch sessions offer Follow system, Light, and Dark in the Files footer, with no duplicate per-file controls. Single-document sessions keep their existing theme control. Dark mode uses muted field, preview, and legend fills while preserving light mode and rendered document colors.
   When the Markdown locator is visible, Tab from the content viewport focuses it before links and disclosures without scrolling. Enter or Space activates it.
   Result JSON locates descendant source groups and section/style spans within the selected content. Their locators keep the current page when it has a match, or jump to the first previewable page with highlights. A locator scrolls an offscreen match into view without changing zoom or moving a visible match. Selections persist during manual paging. For a pinned span, the `Continues on page N` button uses a solid purple background with white text and arrow. It stays at the lower right of the PDF viewport through zoom and pan, and jumps to the next highlighted page without clearing the selection.
   The `sections` and `styles` array locators highlight matching words once. Only the `sections` array draws an independent padded dashed frame per entry. The `styles` array and individual style locators do not draw enclosing frames.
   Dragging either native PDF scrollbar does not clear a pinned location. Activate the selected locator again to clear its highlight without moving the PDF.
   Result previews single `span` objects as well as `spans` arrays and entries throughout each content.
   Selecting a field in Fields and switching to Result reveals its original JSON node. Result and View Full Text can jump directly to a match number. Result source regions use filled highlights. Hovering can temporarily scroll to an offscreen source or preview another page; clicking pins the location.
-  Schema appears after Result when the host provides analyzer definitions. Extract schema reads the complete definition for the selected content on demand. Schema reuses the JSON tree and search toolbar and links fields across the definition, original JSON, field list, and source preview. Escape also clears highlights and notices for definitions without an extracted instance.
+  Config appears after Result when the host provides analyzer definitions. Extract schema, or Get Analyzer Configuration for results without fields, reads the complete definition on demand. Config reuses the JSON tree and search toolbar and links fields across the definition, original JSON, field list, and source preview. Escape also clears highlights and notices for definitions without an extracted instance.
   Field Name whitespace in the label and comparison views previews the same source as the field name; value columns still preview their own sources.
   The result tabs and Fields table start at the divider without an extra outer gutter. Field indentation, the resize target, and bottom toolbars retain their existing layout.
   Legend is hidden when the selected content has no Fields tab. Switching views does not hide it for content with Fields.
   Source flyouts flip above their anchor when there is not enough room below. Result previews `source` regions on hover and locates them on row click.
   Result and full-text search show the count between the arrows; the full-text arrows do not select the body.
 - Frontend package version: `0.0.0` (local preview source, not a published npm dependency).
-- Build command: `npm run build:viewer`, using Node.js 22.23.5 and the npm lockfile from the source commit above.
-- Imported on: 2026-12-09.
+- Build command: `npm run build:viewer`, using Node.js 22.24.0 and the existing npm lockfile.
+- Imported on: 2026-12-11.
 - Payload: 229 plain files, including the root licenses.
-- Payload index SHA-256: `b135e628135d6903e70c9e230538109b286347882d237ed171d123c1f2bf80cb`.
+- Payload index SHA-256: `9eab37935933458354074234cf6c014b2f1d1b69d447927491067d7e0be45ae7`.
 - Index format: UTF-8 entries sorted by relative POSIX path, each containing the path, NUL, lowercase file SHA-256 and LF. Only served payload files are included, not this README or Go source.
 
 This local preview includes the header-free shell, pointer-transparent temporary

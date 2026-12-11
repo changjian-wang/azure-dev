@@ -56,7 +56,7 @@ func TestCUTimingRoundsAndDoesNotColorRedirectedOutput(t *testing.T) {
 	assert.Equal(t, "CU timing: input 3: call=0.18s",
 		formatCUTiming(cuclient.Timing{Input: 3, Call: 184 * time.Millisecond}))
 	var redirected bytes.Buffer
-	assert.Equal(t, "CU timing: call=0.18s", timingColor(&redirected)("CU timing: call=0.18s"))
+	assert.Equal(t, "CU timing: call=0.18s", terminalActionColor(&redirected)("CU timing: call=0.18s"))
 }
 
 func TestViewShortcutServiceTiming(t *testing.T) {

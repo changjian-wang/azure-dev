@@ -247,7 +247,7 @@ func TestLoadExtraHeadersUsesOneCompleteMap(t *testing.T) {
 			} else {
 				require.NoError(t, err)
 				var notice strings.Builder
-				require.NoError(t, result.ExtraHeaders.Notice(&notice)())
+				require.NoError(t, result.ExtraHeaders.Notice(&notice, nil)())
 				assert.Equal(t, tt.want, notice.String())
 			}
 			assert.Equal(t, tt.readDefault, slices.Contains(h.calls(), "user:"+publicUserConfigPath+"."+ExtraHeadersSetting))

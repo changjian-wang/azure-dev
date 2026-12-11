@@ -31,7 +31,7 @@ func validateAnalyze(body AnalyzeRequest) error {
 func (c *Client) BeginAnalyze(
 	ctx context.Context, analyzerID string, body AnalyzeRequest,
 ) (*runtime.Poller[AnalyzeResponse], error) {
-	return c.beginAnalyze(ctx, analyzerID, body, nil, "")
+	return c.beginAnalyze(ctx, analyzerID, body, nil, "", "")
 }
 
 // BeginAnalyzeBinary submits binary input. The content type defaults to application/octet-stream.
@@ -39,16 +39,23 @@ func (c *Client) BeginAnalyze(
 func (c *Client) BeginAnalyzeBinary(
 	ctx context.Context, analyzerID string, body io.ReadSeekCloser, contentType string,
 ) (*runtime.Poller[AnalyzeResponse], error) {
+	return c.BeginAnalyzeBinaryRange(ctx, analyzerID, body, contentType, "")
+}
+
+// BeginAnalyzeBinaryRange submits binary input with an optional service input range.
+func (c *Client) BeginAnalyzeBinaryRange(
+	ctx context.Context, analyzerID string, body io.ReadSeekCloser, contentType, inputRange string,
+) (*runtime.Poller[AnalyzeResponse], error) {
 	if body == nil {
 		return nil, errors.New("binary input is required")
 	}
-	return c.beginAnalyze(ctx, analyzerID, AnalyzeRequest{}, body, contentType)
+	return c.beginAnalyze(ctx, analyzerID, AnalyzeRequest{}, body, contentType, inputRange)
 }
 
 func (c *Client) beginAnalyze(
-	ctx context.Context, analyzerID string, input AnalyzeRequest, binary io.ReadSeekCloser, contentType string,
+	ctx context.Context, analyzerID string, input AnalyzeRequest, binary io.ReadSeekCloser, contentType, inputRange string,
 ) (*runtime.Poller[AnalyzeResponse], error) {
-	resp, err := c.analyze(ctx, analyzerID, input, binary, contentType, false)
+	resp, err := c.analyze(ctx, analyzerID, input, binary, contentType, inputRange, false)
 	if err != nil {
 		return nil, err
 	}
@@ -76,7 +83,7 @@ func (c *Client) analyzeInline(
 	if c.apiVersion == APIVersionGA {
 		return AnalyzeResponse{}, errors.New("inline analysis requires a preview API version")
 	}
-	resp, err := c.analyze(ctx, analyzerID, input, binary, contentType, true)
+	resp, err := c.analyze(ctx, analyzerID, input, binary, contentType, "", true)
 	if err != nil {
 		return AnalyzeResponse{}, err
 	}
@@ -102,7 +109,7 @@ func (c *Client) analyzeInline(
 
 func (c *Client) analyze(
 	ctx context.Context, analyzerID string, input AnalyzeRequest,
-	binary io.ReadSeekCloser, contentType string, inline bool,
+	binary io.ReadSeekCloser, contentType, inputRange string, inline bool,
 ) (*http.Response, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -135,6 +142,9 @@ func (c *Client) analyze(
 	}
 	if contentType == "" {
 		contentType = "application/octet-stream"
+	}
+	if inputRange != "" {
+		query.Set("range", inputRange)
 	}
 	req, err := c.request(ctx, http.MethodPost, path+action, query, nil, "")
 	if err != nil {

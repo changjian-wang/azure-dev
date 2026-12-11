@@ -6,6 +6,7 @@ package cmd
 import (
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"strings"
 	"sync"
@@ -15,6 +16,7 @@ import (
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/log"
 	"github.com/azure/azure-dev/cli/azd/pkg/azdext"
 	"github.com/azure/azure-dev/cli/azd/pkg/output"
+	"github.com/fatih/color"
 	"github.com/spf13/cobra"
 )
 
@@ -37,6 +39,17 @@ func actionText(format, text string) string {
 		return text
 	}
 	return output.WithHighLightFormat("%s", text)
+}
+
+func terminalActionColor(writer io.Writer) func(string) string {
+	terminal, _ := writer.(*os.File)
+	_, noColor := os.LookupEnv("NO_COLOR")
+	if !azdext.IsInteractiveTerminal(terminal) || noColor {
+		return func(text string) string { return text }
+	}
+	blue := color.New(color.FgHiBlue)
+	blue.EnableColor()
+	return func(text string) string { return blue.Sprint(text) }
 }
 
 func guidanceText(format, text string) string {

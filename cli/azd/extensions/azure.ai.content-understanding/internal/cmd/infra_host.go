@@ -274,7 +274,7 @@ func (h *azdInfraHost) Capabilities(
 	}
 	client, err := cuclient.NewRESTTransport(request.Endpoint, credential, &cuclient.TransportOptions{
 		APIVersion: request.APIVersion, Version: Version,
-		ExtraHeaders: headers, ExtraHeadersNotice: headers.Notice(h.diagnostics),
+		ExtraHeaders: headers, ExtraHeadersNotice: headers.Notice(h.diagnostics, nil),
 	})
 	if err != nil {
 		return nil, nil, err

@@ -9,7 +9,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -26,19 +25,34 @@ type RunOptions struct {
 	Usage           bool
 	Reuse           bool
 	CaptureResponse bool
+	// ResumeAnalysis reads the existing operation for a single input instead of submitting it.
+	ResumeAnalysis cuclient.ResumeAnalysis
+	// OnResponse receives each successfully published input's complete response in completion order.
+	OnResponse func(index int, response json.RawMessage)
+	// Selected replaces automatic scheduling with explicit requests for pending plan positions.
+	Selected <-chan SelectedInput
+	// OnRecord receives a completed attempt after any result has been saved.
+	OnRecord func(index int, record Record)
 	// Progress can be called concurrently; implementations must serialize their output.
 	Progress func(index int, input Input, active bool) error
 }
 
+// SelectedInput selects an analyzer for one input position in the original plan.
+type SelectedInput struct {
+	Index    int
+	Analyzer string
+}
+
 type Record struct {
-	Input    string          `json:"input"`
-	Status   string          `json:"status"`
-	Analyzer string          `json:"analyzerId,omitempty"`
-	Output   *string         `json:"output"`
-	Usage    json.RawMessage `json:"usage,omitempty"`
-	Reuse    string          `json:"reuse,omitempty"`
-	Reason   string          `json:"reason,omitempty"`
-	Error    string          `json:"error,omitempty"`
+	Input    string                    `json:"input"`
+	Status   string                    `json:"status"`
+	Analyzer string                    `json:"analyzerId,omitempty"`
+	Output   *string                   `json:"output"`
+	Usage    json.RawMessage           `json:"usage,omitempty"`
+	Reuse    string                    `json:"reuse,omitempty"`
+	Reason   string                    `json:"reason,omitempty"`
+	Error    string                    `json:"error,omitempty"`
+	Failure  *cuclient.AnalysisFailure `json:"-"`
 }
 
 type Execution struct {
@@ -50,6 +64,7 @@ type Execution struct {
 
 type outcome struct {
 	index    int
+	analyzer string
 	payload  any
 	usage    json.RawMessage
 	counters *cuclient.Usage
@@ -94,6 +109,9 @@ func Execute(ctx context.Context, client cuclient.Client, plan Plan, options Run
 	if options.CaptureResponse && len(plan.Outputs) != 1 {
 		return Execution{}, invalid("invalid_response_capture", "Complete response capture requires exactly one input.")
 	}
+	if options.ResumeAnalysis != nil && (len(plan.Outputs) != 1 || plan.Outputs[0].Skipped || options.Selected != nil) {
+		return Execution{}, invalid("invalid_analysis_resume", "Resuming analysis requires exactly one non-skipped input.")
+	}
 	if err := cuclient.ValidateAnalyzerID(options.Analyzer); err != nil {
 		return Execution{}, err
 	}
@@ -123,6 +141,9 @@ func Execute(ctx context.Context, client cuclient.Client, plan Plan, options Run
 			record.Status, record.Error, record.Reason = "skipped", "", "result file already exists"
 		} else {
 			jobs = append(jobs, index)
+			if options.Selected != nil {
+				record.Status, record.Error, record.Reason = "skipped", "", "not analyzed in Viewer"
+			}
 		}
 		result.Records[index] = record
 	}
@@ -130,9 +151,18 @@ func Execute(ctx context.Context, client cuclient.Client, plan Plan, options Run
 	defer cancel()
 	completed := analyzeInputs(workCtx, client, inputs, jobs, plan.LLMInput, options)
 	var publishErr error
+	var selectionErr error
 	completedAnalysis := false
 	for item := range completed {
+		if item.index < 0 {
+			selectionErr = item.err
+			cancel()
+			continue
+		}
 		record := &result.Records[item.index]
+		if options.Selected != nil {
+			record.Status, record.Reason, record.Analyzer = "failed", "", item.analyzer
+		}
 		if options.Reuse && len(item.usage) != 0 {
 			completedAnalysis = true
 			record.Reuse = reuseStatus(item.counters)
@@ -142,36 +172,16 @@ func Execute(ctx context.Context, client cuclient.Client, plan Plan, options Run
 		}
 		if item.err != nil {
 			record.Error = safeDiagnostic(item.err)
-			continue
-		}
-		if err := workCtx.Err(); err != nil {
+			record.Failure, _ = errors.AsType[*cuclient.AnalysisFailure](item.err)
+		} else if err := workCtx.Err(); err != nil {
 			record.Error = safeDiagnostic(err)
-			continue
+		} else if err := publishOutcome(plan, options, item, record, &result); err != nil {
+			record.Error = "The analysis result could not be saved."
+			publishErr = errors.Join(publishErr, err)
+			cancel()
 		}
-		output := plan.Outputs[item.index]
-		if output.Path != nil {
-			if err := savePayload(*output.Path, item.payload, plan.Existing == "reanalyze"); err != nil {
-				record.Error = "The analysis result could not be saved."
-				publishErr = errors.Join(publishErr, err)
-				cancel()
-				continue
-			}
-		} else {
-			result.Stream = item.payload
-			if options.Usage && !plan.LLMInput {
-				result.Stream = struct {
-					Result any             `json:"result"`
-					Usage  json.RawMessage `json:"usage"`
-				}{item.payload, item.usage}
-			}
-		}
-		record.Status, record.Error, record.Analyzer = "succeeded", "", options.Analyzer
-		if options.CaptureResponse {
-			result.Response = item.response
-		}
-		record.Usage = json.RawMessage("null")
-		if options.Usage {
-			record.Usage = item.usage
+		if options.OnRecord != nil {
+			options.OnRecord(item.index, *record)
 		}
 	}
 	summary := makeReport(options.Analyzer, plan.LLMInput, result.Records)
@@ -191,6 +201,9 @@ func Execute(ctx context.Context, client cuclient.Client, plan Plan, options Run
 	if err := ctx.Err(); err != nil {
 		return result, err
 	}
+	if selectionErr != nil {
+		return result, selectionErr
+	}
 	if publishErr != nil {
 		return result, &cuclient.Error{
 			Kind: cuclient.ErrorService, Code: "result_write_failed",
@@ -202,7 +215,11 @@ func Execute(ctx context.Context, client cuclient.Client, plan Plan, options Run
 	}
 	if summary.Counts.Failed != 0 {
 		var message strings.Builder
-		fmt.Fprintf(&message, "%d analysis input(s) failed (analyzer: %s).", summary.Counts.Failed, options.Analyzer)
+		fmt.Fprintf(&message, "%d analysis input(s) failed", summary.Counts.Failed)
+		if options.Selected == nil {
+			fmt.Fprintf(&message, " (analyzer: %s)", options.Analyzer)
+		}
+		message.WriteByte('.')
 		for _, record := range result.Records {
 			if record.Status == "succeeded" && record.Output != nil {
 				message.WriteString(" Successful result files were retained.")
@@ -239,27 +256,79 @@ func Execute(ctx context.Context, client cuclient.Client, plan Plan, options Run
 	return result, nil
 }
 
+func publishOutcome(plan Plan, options RunOptions, item outcome, record *Record, result *Execution) error {
+	output := plan.Outputs[item.index]
+	if output.Path != nil {
+		if err := savePayload(*output.Path, item.payload, plan.Existing == "reanalyze"); err != nil {
+			return err
+		}
+	} else {
+		result.Stream = item.payload
+		if options.Usage && !plan.LLMInput {
+			result.Stream = struct {
+				Result any             `json:"result"`
+				Usage  json.RawMessage `json:"usage"`
+			}{item.payload, item.usage}
+		}
+	}
+	record.Status, record.Error, record.Analyzer = "succeeded", "", item.analyzer
+	if options.CaptureResponse {
+		result.Response = item.response
+	}
+	if options.OnResponse != nil {
+		options.OnResponse(item.index, item.response)
+	}
+	record.Usage = json.RawMessage("null")
+	if options.Usage {
+		record.Usage = item.usage
+	}
+	return nil
+}
+
 func analyzeInputs(
 	ctx context.Context, client cuclient.Client, inputs []Input, jobs []int, llm bool, options RunOptions,
 ) <-chan outcome {
 	completed := make(chan outcome)
 	var next atomic.Int64
+	nextInput := func() (SelectedInput, bool) {
+		if options.Selected != nil {
+			select {
+			case <-ctx.Done():
+				return SelectedInput{}, false
+			case input, ok := <-options.Selected:
+				return input, ok
+			}
+		}
+		position := int(next.Add(1) - 1)
+		if position >= len(jobs) {
+			return SelectedInput{}, false
+		}
+		return SelectedInput{Index: jobs[position], Analyzer: options.Analyzer}, true
+	}
 	var workers sync.WaitGroup
 	for range min(options.Concurrency, len(jobs)) {
 		workers.Go(func() {
 			for ctx.Err() == nil {
-				position := int(next.Add(1) - 1)
-				if position >= len(jobs) {
+				selected, ok := nextInput()
+				if !ok {
 					return
 				}
-				index := jobs[position]
+				index := selected.Index
+				if index < 0 || index >= len(inputs) {
+					completed <- outcome{
+						index: -1, err: invalid("invalid_input_selection", "The selected input is not in the plan."),
+					}
+					return
+				}
 				itemCtx := ctx
 				if len(inputs) > 1 {
 					itemCtx = cuclient.WithTimingInput(ctx, index+1)
 				}
-				item := analyzeWithProgress(itemCtx, client, inputs[index], index, llm, options)
-				item.index = index
-				if !options.CaptureResponse {
+				itemOptions := options
+				itemOptions.Analyzer = selected.Analyzer
+				item := analyzeWithProgress(itemCtx, client, inputs[index], index, llm, itemOptions)
+				item.index, item.analyzer = index, selected.Analyzer
+				if !options.CaptureResponse && options.OnResponse == nil {
 					item.response = nil
 				}
 				// Drain all started jobs before closing the service session, including on cancellation.
@@ -292,28 +361,15 @@ func analyzeWithProgress(
 func analyzeOne(
 	ctx context.Context, client cuclient.Client, input Input, llm bool, options RunOptions,
 ) outcome {
-	request := cuclient.AnalyzeRequest{
-		AnalyzerID: options.Analyzer, Mode: options.Mode, Reuse: options.Reuse, Input: cuclient.Input{URL: input.URL},
-	}
-	var file *os.File
 	if err := ctx.Err(); err != nil {
 		return outcome{err: err}
 	}
-	if input.Path != "" {
-		var err error
-		file, err = input.Open()
-		if err != nil {
-			return outcome{err: err}
-		}
-		request.Input.Body, request.Input.ContentType = file, "application/octet-stream"
-	}
 	var response cuclient.AnalyzeResponse
-	err := ctx.Err()
-	if err == nil {
-		response, err = client.Analyze(ctx, request)
-	}
-	if file != nil {
-		err = errors.Join(err, file.Close())
+	var err error
+	if options.ResumeAnalysis != nil {
+		response, err = options.ResumeAnalysis(ctx)
+	} else {
+		response, err = submitAnalysis(ctx, client, input, options)
 	}
 	if err != nil {
 		return outcome{err: err}
@@ -342,6 +398,26 @@ func analyzeOne(
 		item.payload, item.err = renderLLM(envelope["result"], requestedUsage)
 	}
 	return item
+}
+
+func submitAnalysis(
+	ctx context.Context, client cuclient.Client, input Input, options RunOptions,
+) (_ cuclient.AnalyzeResponse, resultErr error) {
+	request := cuclient.AnalyzeRequest{
+		AnalyzerID: options.Analyzer, Mode: options.Mode, Reuse: options.Reuse, Input: cuclient.Input{URL: input.URL},
+	}
+	if input.Path != "" {
+		file, err := input.Open()
+		if err != nil {
+			return cuclient.AnalyzeResponse{}, err
+		}
+		defer func() { resultErr = errors.Join(resultErr, file.Close()) }()
+		request.Input.Body, request.Input.ContentType = file, "application/octet-stream"
+	}
+	if err := ctx.Err(); err != nil {
+		return cuclient.AnalyzeResponse{}, err
+	}
+	return client.Analyze(ctx, request)
 }
 
 func invalidAnalysisResponse() error {
@@ -383,7 +459,10 @@ func makeReport(analyzer string, llm bool, records []Record) report {
 		case "failed":
 			summary.Counts.Failed++
 		}
-		summary.Results[index] = reportRecord(record)
+		summary.Results[index] = reportRecord{
+			Input: record.Input, Status: record.Status, Analyzer: record.Analyzer, Output: record.Output,
+			Usage: record.Usage, Reuse: record.Reuse, Reason: record.Reason, Error: record.Error,
+		}
 	}
 	return summary
 }
