@@ -443,14 +443,16 @@ unreadable or invalid sidecar produces a warning and the analysis remains viewab
   Raw source polygons, hit targets and PDF text stay unchanged.
 - Comparison leaves the PDF, labels, and result unchanged. Reordering fields
   can save a Viewer preference separately.
-- In the Viewer, select **Source settings > Theme** and choose **Follow system**,
-  **Light**, or **Dark**. Follow system is the default and responds to system
-  appearance changes while the Viewer is open. A manual choice is saved in the
-  extension's Viewer user preferences and restored in later sessions. Dark mode
-  uses muted field fills in the field table, previews, and legend, without
-  changing the document or its images. The
-  control is in **Viewer settings** for labels-only viewing and in the source
-  status area when a source preview is unavailable.
+- Select the **Theme** icon at the bottom left of the Viewer and choose
+  **Follow system**, **Light**, or **Dark**. The menu marks the current choice.
+  Use the **Files** footer for batches or the source area
+  for single files, including labels-only and result-only sessions. Follow
+  system is the default and responds to changes in system appearance while
+  the Viewer is open. A manual choice is saved in the extension's Viewer user
+  preferences and restored in later sessions. Dark mode
+  uses muted field fills in the field table, previews, and legend. A light
+  violet bar marks the selected field name without changing field fills or
+  the document.
 - The bundled viewer runs on loopback until `Ctrl+C`. `--no-prompt` still opens
   the explicitly requested viewer. `--output default`, `--output markdown`,
   and `--output json` retain their normal Analyze behavior; Viewer diagnostics
@@ -480,6 +482,10 @@ If the first analysis definitively fails, the file stays in **Files** as
 to submit again. Retrying may incur charges. If the outcome is uncertain, the
 file shows **Status unknown** instead. **Check analysis status**, when available,
 continues polling the original operation without resubmitting the document.
+
+If the local Viewer session disconnects, a short notice above the main area
+asks you to reopen Viewer from the CLI. The file list keeps its status badges,
+and individual analysis errors remain in the file's analysis card.
 
 For a pending PDF, Viewer checks all pages' text layers locally, in batches of
 at most 20 pages and 64 KiB of text. It doesn't collect the complete text at once.

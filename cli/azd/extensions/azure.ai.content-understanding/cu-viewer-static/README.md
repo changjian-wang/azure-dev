@@ -8,12 +8,13 @@ not served to the browser.
 ## Current source
 
 - Repository: cu-viewer.
-- Source: `7721d292e8bf5becaf958e1a38f70052a62cc6c7` on `feature/cu-analyze-view`.
+- Source: `9e77c58535975987cfcb407fb780eada9e729c1a` on `feature/cu-analyze-view`.
 - Included changes: Batch sessions have a collapsible, compact Files list with file-type icons using the ZIP contents palette, name and directory search, match counts, and a Reused badge for previously saved results. The Viewer loads one document and result at a time. Single-document sessions keep their previous layout.
   Both Files layouts hide the scrollbar and show a page-down button when more files are below. The expanded button spans the file rows. The collapsed rail keeps the file icons clickable, with full filenames on hover and a Theme popup at the bottom.
   Interactive batches without a CLI analyzer show a source-pane card with the file-type icon, analyzer selection and any suggestion, and an Analyze file button. File navigation does not submit analysis.
   Empty on-demand sessions accept local files through the picker or drag and drop, then offer a full JSON download for each completed analysis. A completed file's More actions button and context menu open the same compact Change analyzer menu beside the row. The previous result stays available until a replacement succeeds.
   A confirmed first failure keeps the staged file and analyzer card for an explicit retry. If the result is uncertain, Check analysis status can continue polling the original operation without resubmitting.
+  A disconnected local session shows a short notice above the main workspace instead of in the Files list.
   Pending PDFs check local text layers in bounded batches, including long PDFs. A consistent invoice or receipt can get a specialized recommendation; mixed documents and multi-page bank statements can get Layout. For a single-page scan or PNG/JPEG, Get recommendation explicitly submits one page of Azure OCR, separate from field extraction.
   Change analyzer can suggest an available analyzer for a clear, single-page English receipt or invoice using the saved OCR or Markdown. Use recommendation fills the selector without submitting.
   The Viewer reads `2027-01-01` document results without dropping support for earlier versions.
@@ -23,7 +24,7 @@ not served to the browser.
   Inline LaTeX in prose and table cells renders as MathML in the bundled Markdown worker. Copying a formula keeps single-line LaTeX in plain text and complete MathML in rich text. Ordinary dollar amounts, escaped dollars, and code remain literal.
   Markdown can show soft line breaks and remembers the preference across Viewer sessions and extension reinstallations. Hover and text selection highlight the corresponding source words without moving the source; the locator pins both sides and only moves the source when needed. Search follows the active match without changing source zoom and expands only the disclosures hiding that match.
   With the Markdown tab open, hovering the document preview marks the source region and highlights the matching Markdown. The Show line breaks setting selects paragraph or OCR line highlighting in both panes. The current Markdown page scrolls only when its match is outside the visible area; the source, pages, tabs, and pinned selections do not change. Dark mode retains the purple hover palette with stronger contrast.
-  Batch sessions offer Follow system, Light, and Dark in the Files footer, with no duplicate per-file controls. Single-document sessions keep their existing theme control. Dark mode uses muted field, preview, and legend fills while preserving light mode and rendered document colors.
+  The Theme icon opens the same menu at the bottom left of the source area or the Files footer. The current choice is checked and appears in the icon tooltip. The setting is not repeated in Source settings or per file. Dark mode uses muted field, preview, and legend fills and a light violet selection bar on the selected field name. Light mode and rendered document colors are unchanged.
   When the Markdown locator is visible, Tab from the content viewport focuses it before links and disclosures without scrolling. Enter or Space activates it.
   Result JSON locates descendant source groups and section/style spans within the selected content. Their locators keep the current page when it has a match, or jump to the first previewable page with highlights. A locator scrolls an offscreen match into view without changing zoom or moving a visible match. Selections persist during manual paging. For a pinned span, the `Continues on page N` button uses a solid purple background with white text and arrow. It stays at the lower right of the PDF viewport through zoom and pan, and jumps to the next highlighted page without clearing the selection.
   The `sections` and `styles` array locators highlight matching words once. Only the `sections` array draws an independent padded dashed frame per entry. The `styles` array and individual style locators do not draw enclosing frames.
@@ -40,7 +41,7 @@ not served to the browser.
 - Build command: `npm run build:viewer`, using Node.js 22.24.0 and the existing npm lockfile.
 - Imported on: 2026-12-11.
 - Payload: 229 plain files, including the root licenses.
-- Payload index SHA-256: `9eab37935933458354074234cf6c014b2f1d1b69d447927491067d7e0be45ae7`.
+- Payload index SHA-256: `cc3d77a72b194098653cbf4b696dae7338cf30b529d91691818496061231e907`.
 - Index format: UTF-8 entries sorted by relative POSIX path, each containing the path, NUL, lowercase file SHA-256 and LF. Only served payload files are included, not this README or Go source.
 
 This local preview includes the header-free shell, pointer-transparent temporary
