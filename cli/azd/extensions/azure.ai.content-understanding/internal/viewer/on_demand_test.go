@@ -86,10 +86,11 @@ func TestOnDemandStagesDeduplicatesAndDownloadsOnlyExplicitlyAnalyzedFiles(t *te
 	t.Cleanup(func() { require.NoError(t, s.Close()) })
 	opened, finished := make(chan string, 1), make(chan error, 1)
 	processing, complete := make(chan string, 2), make(chan struct{}, 1)
-	const receiptBody = `{"contents":[{"kind":"document","endPageNumber":1,` +
+	const receiptBody = `{"apiVersion":"2025-11-01","contents":[{"kind":"document","endPageNumber":1,` +
 		`"markdown":"Sales Associate: Casey\n2 Notebook\n$4.00\nSub-Total $4.00\nTax $0.40\nTotal $4.40"}]}`
 	const originalResponse = `{"status":"Succeeded","result":` + receiptBody + `,"future":9007199254740993}`
 	const revisedResponse = `{"status":"Succeeded","result":` + receiptBody + `,"future":9007199254740997}`
+	previewResponse := strings.Replace(originalResponse, cuclient.DefaultAPIVersion, cuclient.PreviewAPIVersion, 1)
 	var listed, checks atomic.Int32
 	s.open = func(_ context.Context, address string, _ io.Writer) error {
 		opened <- address
@@ -98,15 +99,25 @@ func TestOnDemandStagesDeduplicatesAndDownloadsOnlyExplicitlyAnalyzedFiles(t *te
 	go func() {
 		finished <- s.ShowOnDemand(ctx, OnDemandOptions{
 			Concurrency: 1,
-			List: func(context.Context) ([]string, error) {
-				listed.Add(1)
-				return []string{
-					"prebuilt-layout", "prebuilt-receipt", "prebuilt-invoice", "prebuilt-read",
-					"broken-analyzer", "poll-unavailable",
-				}, nil
+			Catalog: AnalyzerCatalog{
+				Versions:       []string{cuclient.DefaultAPIVersion, cuclient.PreviewAPIVersion},
+				DefaultVersion: cuclient.DefaultAPIVersion,
+				List: func(_ context.Context, version string) (string, []string, error) {
+					listed.Add(1)
+					if version == cuclient.PreviewAPIVersion {
+						return version, []string{"preview-only"}, nil
+					}
+					return version, []string{
+						"prebuilt-layout", "prebuilt-receipt", "prebuilt-invoice", "prebuilt-read",
+						"broken-analyzer", "poll-unavailable",
+					}, nil
+				},
 			},
-			Analyze: func(ctx context.Context, output analysis.Output, id string, resume cuclient.ResumeAnalysis) error {
+			Analyze: func(
+				ctx context.Context, output analysis.Output, id, version string, resume cuclient.ResumeAnalysis,
+			) error {
 				if resume != nil {
+					assert.Equal(t, cuclient.DefaultAPIVersion, version, "continue polling the originally submitted version")
 					checks.Add(1)
 					response, err := resume(ctx)
 					if err != nil {
@@ -137,6 +148,9 @@ func TestOnDemandStagesDeduplicatesAndDownloadsOnlyExplicitlyAnalyzedFiles(t *te
 					}}
 				case "prebuilt-receipt":
 					return localio.Write(*output.Path, []byte(revisedResponse), false)
+				case "preview-only":
+					assert.Equal(t, cuclient.PreviewAPIVersion, version)
+					return localio.Write(*output.Path, []byte(previewResponse), false)
 				default:
 					return localio.Write(*output.Path, []byte(originalResponse), false)
 				}
@@ -209,11 +223,25 @@ func TestOnDemandStagesDeduplicatesAndDownloadsOnlyExplicitlyAnalyzedFiles(t *te
 	assert.Equal(t, http.StatusNotFound, res.StatusCode)
 	for range 2 {
 		res, _ = viewerRequest(t, client, http.MethodGet, address+"analyzers", nil)
-		assert.Equal(t, http.StatusNoContent, res.StatusCode)
+		assert.Equal(t, http.StatusOK, res.StatusCode)
 	}
 	assert.EqualValues(t, 1, listed.Load())
+	query := "?api-version=" + cuclient.PreviewAPIVersion
+	res, previewCatalog := viewerRequest(t, client, http.MethodGet, address+"analyzers"+query, nil)
+	require.Equal(t, http.StatusOK, res.StatusCode)
+	assert.JSONEq(t, `{"apiVersion":"2026-06-01-preview","analyzers":["preview-only"]}`, string(previewCatalog))
+	send("documents/1/analyze"+query, "application/json", strings.NewReader(`"prebuilt-layout"`), nil, http.StatusBadRequest)
 
-	res, _ = viewerRequest(t, client, http.MethodGet, address+"documents/1/source/report.pdf", nil)
+	files := loadFiles().Files
+	require.Equal(t, "./source/report.pdf", files[0].PreviewURL)
+	res, preview := viewerRequest(t, client, http.MethodGet, address+"documents/1/source/report.pdf", nil)
+	require.Equal(t, http.StatusOK, res.StatusCode)
+	assert.Equal(t, "application/pdf", res.Header.Get("Content-Type"))
+	assert.Equal(t, "%PDF-1.7\n", string(preview))
+	res, preview = viewerRequest(t, client, http.MethodGet, address+"documents/2/source/report.pdf", nil)
+	require.Equal(t, http.StatusOK, res.StatusCode)
+	assert.Equal(t, "%PDF-1.7\nother", string(preview))
+	res, _ = viewerRequest(t, client, http.MethodGet, address+"documents/1/session.json", nil)
 	assert.Equal(t, http.StatusNotFound, res.StatusCode)
 	send("documents/1/recommend", "application/json", strings.NewReader(`["Invoice"]`), nil, http.StatusNotFound)
 	send("documents/2/recommend-ocr", "", nil, nil, http.StatusNotFound)
@@ -231,6 +259,7 @@ func TestOnDemandStagesDeduplicatesAndDownloadsOnlyExplicitlyAnalyzedFiles(t *te
 	assert.Equal(t, "analyzing", loadFiles().Files[0].Status)
 	complete <- struct{}{}
 	require.Eventually(t, func() bool { return loadFiles().Files[0].Status == "ready" }, time.Second, 10*time.Millisecond)
+	assert.Equal(t, cuclient.DefaultAPIVersion, loadFiles().Files[0].APIVersion)
 	assert.Equal(t, "pending", loadFiles().Files[1].Status)
 	res, sourceBody := viewerRequest(t, client, http.MethodGet, address+"documents/1/source/report.pdf",
 		map[string]string{"Range": "bytes=0-4"})
@@ -347,7 +376,7 @@ func TestOnDemandStagesDeduplicatesAndDownloadsOnlyExplicitlyAnalyzedFiles(t *te
 	require.NotEmpty(t, unknown.Token)
 	start("3", "analyze", "prebuilt-receipt", unknown.Token, http.StatusConflict)
 	start("3", "check-analysis", "poll-unavailable", "", http.StatusPreconditionFailed)
-	start("3", "check-analysis", "poll-unavailable", unknown.Token, http.StatusAccepted)
+	start("3", "check-analysis"+query, "poll-unavailable", unknown.Token, http.StatusAccepted)
 	start("3", "check-analysis", "poll-unavailable", unknown.Token, http.StatusConflict)
 	complete <- struct{}{}
 	require.Eventually(t, func() bool { return loadFiles().Files[2].Status == "ready" }, time.Second, 10*time.Millisecond)
@@ -356,6 +385,17 @@ func TestOnDemandStagesDeduplicatesAndDownloadsOnlyExplicitlyAnalyzedFiles(t *te
 	res, body = viewerRequest(t, client, http.MethodGet, address+"documents/3/result.json", nil)
 	require.Equal(t, http.StatusOK, res.StatusCode)
 	assert.Equal(t, originalResponse, string(body))
+
+	upload("notes.docx", "not a previewable source", "", http.StatusCreated)
+	assert.Empty(t, loadFiles().Files[3].PreviewURL)
+	res, _ = viewerRequest(t, client, http.MethodGet, address+"documents/4/source/notes.docx", nil)
+	assert.Equal(t, http.StatusNotFound, res.StatusCode)
+	assert.Empty(t, processing)
+	start("4", "analyze"+query, "preview-only", "", http.StatusAccepted)
+	finishAttempt("preview-only")
+	require.Eventually(t, func() bool { return loadFiles().Files[3].Status == "ready" }, time.Second, 10*time.Millisecond)
+	assert.Equal(t, cuclient.PreviewAPIVersion, loadFiles().Files[3].APIVersion)
+	assert.Equal(t, cuclient.DefaultAPIVersion, loadFiles().Files[0].APIVersion)
 
 	cancel()
 	require.ErrorIs(t, <-finished, context.Canceled)

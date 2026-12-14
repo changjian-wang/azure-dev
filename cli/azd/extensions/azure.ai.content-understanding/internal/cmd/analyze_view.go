@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 
 	"azure.ai.content-understanding/internal/analysis"
 	"azure.ai.content-understanding/internal/config"
@@ -29,7 +30,7 @@ type analyzeViewer interface {
 	Show(context.Context, json.RawMessage, viewer.FieldOrderStore) error
 	ShowBatch(context.Context, []viewer.BatchResult, viewer.AnalyzerDefinitionLoader) error
 	ShowFileAnalysis(
-		context.Context, analysis.Plan, []string, viewer.AnalyzerDefinitionLoader, viewer.BatchAnalysisRunner,
+		context.Context, analysis.Plan, viewer.AnalyzerCatalog, viewer.AnalyzerDefinitionLoader, viewer.BatchAnalysisRunner,
 	) error
 	ShowOnDemand(context.Context, viewer.OnDemandOptions) error
 	SetAnalyzerDefinitionLoader(id, version string, load viewer.AnalyzerDefinitionLoader)
@@ -65,6 +66,102 @@ func readyViewerAnalyzers(ctx context.Context, client cuclient.Client) ([]string
 	}
 	slices.Sort(ids)
 	return slices.Compact(ids), nil
+}
+
+type viewerServiceForVersion func(context.Context, string) (*serviceSession, error)
+
+func viewerServicePool(
+	extCtx *azdext.ExtensionContext, open sessionFactory, options config.Options, output io.Writer, initial *serviceSession,
+) (viewerServiceForVersion, func()) {
+	var mu sync.Mutex
+	sessions := make(map[string]*serviceSession)
+	var opened []*serviceSession
+	closed := false
+	if initial != nil {
+		sessions[""], sessions[initial.apiVersion] = initial, initial
+		options.Endpoint = initial.endpoint
+	}
+	connect := func(ctx context.Context, version string) (*serviceSession, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		if closed {
+			return nil, context.Canceled
+		}
+		if session := sessions[version]; session != nil {
+			return session, nil
+		}
+		request := &cobra.Command{}
+		request.SetContext(ctx)
+		request.SetErr(output)
+		selected := options
+		if version != "" {
+			selected.APIVersion = version
+		}
+		session, err := open(request, extCtx, selected)
+		if err != nil {
+			return nil, err
+		}
+		if existing := sessions[session.apiVersion]; existing != nil {
+			session.close()
+			sessions[version] = existing
+			return existing, nil
+		}
+		options.Endpoint = session.endpoint
+		opened = append(opened, session)
+		sessions[version], sessions[session.apiVersion] = session, session
+		return session, nil
+	}
+	return connect, func() {
+		mu.Lock()
+		defer mu.Unlock()
+		closed = true
+		for _, session := range opened {
+			session.close()
+		}
+	}
+}
+
+func viewerCatalog(connect viewerServiceForVersion, defaultVersion string, fixed, inline bool) viewer.AnalyzerCatalog {
+	versions := cuclient.KnownAPIVersions()
+	if fixed {
+		versions = []string{defaultVersion}
+	} else {
+		if inline {
+			versions = slices.DeleteFunc(versions, func(version string) bool {
+				return version == cuclient.DefaultAPIVersion
+			})
+		}
+		if defaultVersion != "" && !slices.Contains(versions, defaultVersion) {
+			versions = append(versions, defaultVersion)
+		}
+	}
+	return viewer.AnalyzerCatalog{
+		Versions: versions, DefaultVersion: defaultVersion,
+		List: func(ctx context.Context, version string) (string, []string, error) {
+			session, err := connect(ctx, version)
+			if err != nil {
+				return "", nil, err
+			}
+			if _, err := analysisMode(inline, session.apiVersion); err != nil {
+				return "", nil, err
+			}
+			ids, err := readyViewerAnalyzers(ctx, session.client)
+			return session.apiVersion, ids, err
+		},
+	}
+}
+
+func viewerDefinitionLoader(connect viewerServiceForVersion) viewer.AnalyzerDefinitionLoader {
+	return func(ctx context.Context, id, version string) (json.RawMessage, error) {
+		session, err := connect(ctx, version)
+		if err != nil {
+			return nil, err
+		}
+		return getAnalyzerDefinition(ctx, session.client, id)
+	}
 }
 
 func viewerAnalyzerDefinitions(

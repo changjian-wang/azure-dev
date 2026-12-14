@@ -44,8 +44,8 @@ const (
 type OnDemandOptions struct {
 	Concurrency   int
 	FixedAnalyzer string
-	List          func(context.Context) ([]string, error)
-	Analyze       func(context.Context, analysis.Output, string, cuclient.ResumeAnalysis) error
+	Catalog       AnalyzerCatalog
+	Analyze       func(context.Context, analysis.Output, string, string, cuclient.ResumeAnalysis) error
 	Definition    AnalyzerDefinitionLoader
 }
 
@@ -54,11 +54,9 @@ type onDemandSession struct {
 	options   OnDemandOptions
 	jobs      chan onDemandJob
 	upload    sync.Mutex
-	catalog   sync.Mutex
 	mu        sync.RWMutex
 	closed    bool
 	files     []*onDemandFile
-	analyzers []string
 	hashes    map[[sha256.Size]byte]struct{}
 	size      int64
 }
@@ -74,6 +72,7 @@ type onDemandFile struct {
 type onDemandAttempt struct {
 	AnalyzerID string `json:"analyzerId"`
 	Token      string `json:"token,omitempty"`
+	apiVersion string
 }
 
 type onDemandResultState struct {
@@ -86,6 +85,7 @@ type onDemandResultState struct {
 type onDemandJob struct {
 	file      *onDemandFile
 	analyzer  string
+	version   string
 	reanalyze bool
 	resume    cuclient.ResumeAnalysis
 }
@@ -134,18 +134,19 @@ func onDemandTempError(message, suggestion string) error {
 // ShowOnDemand opens the empty workspace and processes explicitly submitted files until cancellation.
 func (s *Session) ShowOnDemand(ctx context.Context, options OnDemandOptions) error {
 	state := s.onDemand
-	if state == nil || options.Analyze == nil || options.Concurrency < 1 || options.Concurrency > 32 {
+	if state == nil || options.Analyze == nil || len(options.Catalog.Versions) == 0 ||
+		options.Concurrency < 1 || options.Concurrency > 32 {
 		return errors.New("Invalid on-demand Viewer options.")
 	}
 	if options.FixedAnalyzer != "" {
 		if err := cuclient.ValidateAnalyzerID(options.FixedAnalyzer); err != nil {
 			return err
 		}
-		state.analyzers = []string{options.FixedAnalyzer}
-	} else if options.List == nil {
+	} else if options.Catalog.List == nil {
 		return errors.New("The Viewer requires an analyzer catalog.")
 	}
 	state.options = options
+	s.catalog = newViewerCatalog(options.Catalog, options.FixedAnalyzer)
 	return s.servePageWithWork(ctx, nil, func(ctx context.Context) error {
 		var workers sync.WaitGroup
 		for range options.Concurrency {
@@ -174,10 +175,11 @@ func (s *Session) onDemandJSON() ([]byte, error) {
 	defer state.mu.RUnlock()
 	files := make([]batchEntry, len(state.files))
 	for i, file := range state.files {
-		files[i] = file.entry
+		files[i] = file.entry.withPreview(file.source)
 	}
 	return s.batchJSON(batchIndex{
-		Files: files, Analyzers: state.analyzers, OnDemand: true, FixedAnalyzer: state.options.FixedAnalyzer,
+		Files: files, OnDemand: true, FixedAnalyzer: state.options.FixedAnalyzer,
+		APIVersions: s.catalog.options.Versions, DefaultAPIVersion: s.catalog.options.DefaultVersion,
 	})
 }
 
@@ -185,8 +187,6 @@ func (s *Session) serveOnDemand(writer http.ResponseWriter, request *http.Reques
 	switch name {
 	case "files":
 		s.addOnDemandFile(writer, request)
-	case "analyzers":
-		s.loadOnDemandAnalyzers(writer, request)
 	default:
 		route, ok := strings.CutPrefix(name, "documents/")
 		if !ok {
@@ -195,44 +195,6 @@ func (s *Session) serveOnDemand(writer http.ResponseWriter, request *http.Reques
 		s.serveOnDemandDocument(writer, request, route)
 	}
 	return true
-}
-
-func (s *Session) loadOnDemandAnalyzers(writer http.ResponseWriter, request *http.Request) {
-	if request.Method != http.MethodGet {
-		writer.Header().Set("Allow", "GET")
-		http.Error(writer, "Method not allowed", http.StatusMethodNotAllowed)
-		return
-	}
-	state := s.onDemand
-	state.catalog.Lock()
-	defer state.catalog.Unlock()
-	state.mu.RLock()
-	closed, loaded, empty := state.closed, len(state.analyzers) > 0, len(state.files) == 0
-	state.mu.RUnlock()
-	if closed || empty || request.Context().Err() != nil {
-		http.Error(writer, "Add a file before loading analyzers.", http.StatusConflict)
-		return
-	}
-	if !loaded {
-		ids, err := state.options.List(request.Context())
-		if request.Context().Err() != nil {
-			return
-		}
-		if err != nil || len(ids) == 0 {
-			if err != nil {
-				s.server.ErrorLog.Print("Unable to list analyzers: ", exterrors.FromError(err))
-			} else {
-				s.server.ErrorLog.Print("No available analyzers were returned.")
-			}
-			http.Error(writer, "Could not load analyzers. Check azd sign-in and the CU resource, then retry.",
-				http.StatusBadGateway)
-			return
-		}
-		state.mu.Lock()
-		state.analyzers = ids
-		state.mu.Unlock()
-	}
-	writer.WriteHeader(http.StatusNoContent)
 }
 
 func (s *Session) addOnDemandFile(writer http.ResponseWriter, request *http.Request) {
@@ -380,6 +342,11 @@ func (s *Session) serveOnDemandDocument(writer http.ResponseWriter, request *htt
 		s.submitOnDemand(writer, request, file, name)
 		return
 	}
+	if file.entry.previewable() && file.source.isSourceResource(name) {
+		state.mu.RUnlock()
+		file.source.serveResource(writer, request, name)
+		return
+	}
 	document := file.result
 	if document == nil {
 		state.mu.RUnlock()
@@ -428,9 +395,17 @@ func (s *Session) submitOnDemand(writer http.ResponseWriter, request *http.Reque
 		http.Error(writer, "This Viewer session has ended.", http.StatusServiceUnavailable)
 		return
 	}
-	if !slices.Contains(state.analyzers, id) {
-		http.Error(writer, "Select an analyzer from the available list.", http.StatusBadRequest)
-		return
+	var version string
+	if action != "check-analysis" {
+		requested, ok := s.catalog.requestVersion(writer, request)
+		if !ok {
+			return
+		}
+		version, ok = s.catalog.choice(requested, id)
+		if !ok {
+			http.Error(writer, "Select an analyzer available for this API version.", http.StatusBadRequest)
+			return
+		}
 	}
 	result := file.entry.ResultState
 	reanalyze := action == "reanalyze"
@@ -455,7 +430,7 @@ func (s *Session) submitOnDemand(writer http.ResponseWriter, request *http.Reque
 				http.Error(writer, "The original analysis cannot be checked right now.", http.StatusConflict)
 				return
 			}
-			resume = file.resume
+			resume, version = file.resume, attempt.apiVersion
 		} else if file.entry.Status != "pending" && file.entry.Status != "failed" {
 			http.Error(writer, "This file is not available for a new analysis.", http.StatusConflict)
 			return
@@ -483,7 +458,7 @@ func (s *Session) submitOnDemand(writer http.ResponseWriter, request *http.Reque
 		file.entry.Status, file.entry.Message = "analyzing", ""
 		file.entry.AnalysisAttempt, file.resume = nil, nil
 	}
-	state.jobs <- onDemandJob{file: file, analyzer: id, reanalyze: reanalyze, resume: resume}
+	state.jobs <- onDemandJob{file: file, analyzer: id, version: version, reanalyze: reanalyze, resume: resume}
 	writer.WriteHeader(http.StatusAccepted)
 }
 
@@ -500,7 +475,7 @@ func (s *Session) runOnDemandJob(ctx context.Context, job onDemandJob) {
 		labels: source.labels, warnings: slices.Clone(source.warnings), server: source.server,
 		markdownPreferences: source.markdownPreferences,
 	}}
-	err := state.options.Analyze(ctx, output, job.analyzer, job.resume)
+	err := state.options.Analyze(ctx, output, job.analyzer, job.version, job.resume)
 	failure, _ := errors.AsType[*cuclient.AnalysisFailure](err)
 	if err == nil {
 		result := BatchResult{Path: *output.Path, Analyzer: job.analyzer}
@@ -514,7 +489,7 @@ func (s *Session) runOnDemandJob(ctx context.Context, job onDemandJob) {
 			file.entry.ResultState.Reanalyzing, file.entry.ResultState.ChangeToken = false, rand.Text()
 			file.entry.Message = "Could not reanalyze. The previous result is still available. " + detail.Error()
 		} else if failure != nil {
-			attempt := &onDemandAttempt{AnalyzerID: job.analyzer}
+			attempt := &onDemandAttempt{AnalyzerID: job.analyzer, apiVersion: job.version}
 			file.entry.Message = detail.Error()
 			if failure.Retryable {
 				file.entry.Status = "failed"
@@ -542,11 +517,13 @@ func (s *Session) runOnDemandJob(ctx context.Context, job onDemandJob) {
 		version = file.entry.ResultState.Version + 1
 	}
 	result := &onDemandResultState{AnalyzerID: job.analyzer, Version: version}
-	if state.options.FixedAnalyzer == "" && len(state.analyzers) > 1 {
+	catalog, _ := s.catalog.entry(job.version)
+	if state.options.FixedAnalyzer == "" && (len(s.catalog.options.Versions) > 1 || len(catalog.Analyzers) > 1) {
 		result.ChangeToken = rand.Text()
 	}
 	file.result = next.session
 	file.entry.Status, file.entry.Message, file.entry.ResultState = "ready", "", result
+	file.entry.APIVersion = next.session.storedResult.apiVersion
 	state.mu.Unlock()
 	if old != nil {
 		s.removeOnDemandResult(old.storedResult.path)
@@ -562,8 +539,6 @@ func (s *Session) removeOnDemandResult(path string) {
 func (state *onDemandSession) close() error {
 	state.upload.Lock()
 	defer state.upload.Unlock()
-	state.catalog.Lock()
-	defer state.catalog.Unlock()
 	state.mu.Lock()
 	defer state.mu.Unlock()
 	state.closed = true

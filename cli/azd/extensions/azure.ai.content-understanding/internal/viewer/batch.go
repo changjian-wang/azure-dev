@@ -40,6 +40,8 @@ type batchEntry struct {
 	Directory       string               `json:"directory"`
 	Status          string               `json:"status"`
 	Message         string               `json:"message,omitempty"`
+	PreviewURL      string               `json:"previewUrl,omitempty"`
+	APIVersion      string               `json:"apiVersion,omitempty"`
 	ResultState     *onDemandResultState `json:"resultState,omitempty"`
 	AnalysisAttempt *onDemandAttempt     `json:"analysisAttempt,omitempty"`
 }
@@ -50,9 +52,10 @@ type batchDocument struct {
 }
 
 type storedBatchResult struct {
-	path   string
-	digest [sha256.Size]byte
-	data   documentSession
+	path       string
+	digest     [sha256.Size]byte
+	data       documentSession
+	apiVersion string
 }
 
 func (result *storedBatchResult) read() (json.RawMessage, error) {
@@ -151,11 +154,12 @@ func (s *Session) ShowBatch(ctx context.Context, results []BatchResult, load Ana
 }
 
 type batchIndex struct {
-	Files         []batchEntry `json:"files"`
-	ThemeURL      string       `json:"themeUrl,omitempty"`
-	Analyzers     []string     `json:"analyzers,omitempty"`
-	OnDemand      bool         `json:"onDemand,omitempty"`
-	FixedAnalyzer string       `json:"fixedAnalyzer,omitempty"`
+	Files             []batchEntry `json:"files"`
+	ThemeURL          string       `json:"themeUrl,omitempty"`
+	APIVersions       []string     `json:"apiVersions,omitempty"`
+	DefaultAPIVersion string       `json:"defaultApiVersion,omitempty"`
+	OnDemand          bool         `json:"onDemand,omitempty"`
+	FixedAnalyzer     string       `json:"fixedAnalyzer,omitempty"`
 }
 
 func (s *Session) batchJSON(index batchIndex) ([]byte, error) {
@@ -175,6 +179,17 @@ func (f batchEntry) viewable() bool {
 	return f.Status == "ready" || f.Status == "reused"
 }
 
+func (f batchEntry) previewable() bool {
+	return f.Status == "pending" || f.Status == "analyzing" || f.Status == "failed" || f.Status == "unconfirmed"
+}
+
+func (f batchEntry) withPreview(document *Session) batchEntry {
+	if f.previewable() {
+		f.PreviewURL = document.sourceURL()
+	}
+	return f
+}
+
 func (s *Session) loadBatchFile(
 	ctx context.Context, index int, result BatchResult, load AnalyzerDefinitionLoader,
 ) (batchEntry, []string) {
@@ -191,6 +206,9 @@ func (s *Session) loadBatchFile(
 		} else {
 			file.Status = "ready"
 		}
+	}
+	if file.viewable() {
+		file.APIVersion = s.batch[index].session.storedResult.apiVersion
 	}
 	if !file.viewable() {
 		warnings = append(warnings, file.Message)
@@ -226,7 +244,15 @@ func (d *batchDocument) load(ctx context.Context, result BatchResult, load Analy
 		return nil, err
 	}
 	data.Result = nil
-	d.session.storedResult = &storedBatchResult{path: result.Path, digest: sha256.Sum256(body), data: data}
+	version := ""
+	if metadata, err := readResultMetadata(body); err == nil {
+		if normalized, err := cuclient.NormalizeAPIVersion(metadata.Version); err == nil && normalized == metadata.Version {
+			version = metadata.Version
+		}
+	}
+	d.session.storedResult = &storedBatchResult{
+		path: result.Path, digest: sha256.Sum256(body), data: data, apiVersion: version,
+	}
 	return documentWarnings(data), nil
 }
 
@@ -238,20 +264,24 @@ func (s *Session) serveBatchDocument(writer http.ResponseWriter, request *http.R
 		return
 	}
 	index--
+	document := s.batch[index].session
 	if s.batchAnalysis != nil {
 		if name == "analyze" {
 			s.submitFileAnalysis(writer, request, index)
 			return
 		}
 		s.batchAnalysis.mu.RLock()
-		visible := s.batchAnalysis.files[index].viewable()
+		file := s.batchAnalysis.files[index]
 		s.batchAnalysis.mu.RUnlock()
-		if !visible {
+		if file.previewable() && document.isSourceResource(name) {
+			document.serveResource(writer, request, name)
+			return
+		}
+		if !file.viewable() {
 			http.NotFound(writer, request)
 			return
 		}
 	}
-	document := s.batch[index].session
 	if document.storedResult == nil {
 		http.NotFound(writer, request)
 		return

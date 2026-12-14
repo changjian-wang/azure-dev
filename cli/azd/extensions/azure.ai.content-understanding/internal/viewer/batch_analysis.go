@@ -11,7 +11,6 @@ import (
 	"mime"
 	"net/http"
 	"os"
-	"slices"
 	"sync"
 
 	"azure.ai.content-understanding/internal/analysis"
@@ -22,23 +21,23 @@ import (
 type BatchAnalysisRunner func(context.Context, <-chan analysis.SelectedInput, func(int, BatchResult)) error
 
 type fileAnalysis struct {
-	mu        sync.RWMutex
-	files     []batchEntry
-	analyzers []string
-	plan      analysis.Plan
-	selected  chan analysis.SelectedInput
-	pending   int
+	mu       sync.RWMutex
+	files    []batchEntry
+	plan     analysis.Plan
+	selected chan analysis.SelectedInput
+	pending  int
 }
 
 // ShowFileAnalysis shows existing results and accepts explicit choices for pending files.
 func (s *Session) ShowFileAnalysis(
-	ctx context.Context, plan analysis.Plan, analyzers []string, load AnalyzerDefinitionLoader, run BatchAnalysisRunner,
+	ctx context.Context, plan analysis.Plan, catalog AnalyzerCatalog, load AnalyzerDefinitionLoader, run BatchAnalysisRunner,
 ) error {
-	if len(s.batch) < 2 || len(plan.Outputs) != len(s.batch) || len(analyzers) == 0 || run == nil {
+	if len(s.batch) < 2 || len(plan.Outputs) != len(s.batch) ||
+		len(catalog.Versions) == 0 || catalog.List == nil || run == nil {
 		return errors.New("The Viewer cannot start per-file analysis for this batch.")
 	}
 	state := &fileAnalysis{
-		files: make([]batchEntry, len(s.batch)), analyzers: analyzers, plan: plan,
+		files: make([]batchEntry, len(s.batch)), plan: plan,
 		selected: make(chan analysis.SelectedInput, len(s.batch)),
 	}
 	var diagnostics []string
@@ -67,6 +66,7 @@ func (s *Session) ShowFileAnalysis(
 		return errors.New("The Viewer batch has no pending files to analyze.")
 	}
 	s.batchAnalysis = state
+	s.catalog = newViewerCatalog(catalog, "")
 	return s.servePageWithWork(ctx, diagnostics, func(workCtx context.Context) error {
 		err := run(workCtx, state.selected, func(index int, result BatchResult) {
 			if workCtx.Err() != nil {
@@ -87,15 +87,14 @@ func (s *Session) ShowFileAnalysis(
 func (s *Session) batchAnalysisJSON() ([]byte, error) {
 	state := s.batchAnalysis
 	state.mu.RLock()
-	files := slices.Clone(state.files)
-	analyzers := state.analyzers
-	state.mu.RUnlock()
-	if !slices.ContainsFunc(files, func(file batchEntry) bool {
-		return file.Status == "pending" || file.Status == "analyzing"
-	}) {
-		analyzers = nil
+	files := make([]batchEntry, len(state.files))
+	for index, file := range state.files {
+		files[index] = file.withPreview(s.batch[index].session)
 	}
-	return s.batchJSON(batchIndex{Files: files, Analyzers: analyzers})
+	state.mu.RUnlock()
+	return s.batchJSON(batchIndex{
+		Files: files, APIVersions: s.catalog.options.Versions, DefaultAPIVersion: s.catalog.options.DefaultVersion,
+	})
 }
 
 func readAnalysisChoice(writer http.ResponseWriter, request *http.Request) (string, bool) {
@@ -124,8 +123,13 @@ func (s *Session) submitFileAnalysis(writer http.ResponseWriter, request *http.R
 		return
 	}
 	state := s.batchAnalysis
-	if !slices.Contains(state.analyzers, id) {
-		http.Error(writer, "Select an analyzer from the available list.", http.StatusBadRequest)
+	requested, ok := s.catalog.requestVersion(writer, request)
+	if !ok {
+		return
+	}
+	version, ok := s.catalog.choice(requested, id)
+	if !ok {
+		http.Error(writer, "Select an analyzer available for this API version.", http.StatusBadRequest)
 		return
 	}
 	state.mu.Lock()
@@ -154,7 +158,7 @@ func (s *Session) submitFileAnalysis(writer http.ResponseWriter, request *http.R
 	}
 	if message == "" {
 		file.Status = "analyzing"
-		state.selected <- analysis.SelectedInput{Index: index, Analyzer: id}
+		state.selected <- analysis.SelectedInput{Index: index, Analyzer: id, APIVersion: version}
 	} else {
 		file.Status, file.Message = "unavailable", message
 	}

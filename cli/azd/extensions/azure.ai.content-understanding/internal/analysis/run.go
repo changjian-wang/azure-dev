@@ -31,6 +31,8 @@ type RunOptions struct {
 	OnResponse func(index int, response json.RawMessage)
 	// Selected replaces automatic scheduling with explicit requests for pending plan positions.
 	Selected <-chan SelectedInput
+	// ClientForVersion resolves the client for a version pinned by a Viewer selection.
+	ClientForVersion func(context.Context, string) (cuclient.Client, error)
 	// OnRecord receives a completed attempt after any result has been saved.
 	OnRecord func(index int, record Record)
 	// Progress can be called concurrently; implementations must serialize their output.
@@ -39,8 +41,9 @@ type RunOptions struct {
 
 // SelectedInput selects an analyzer for one input position in the original plan.
 type SelectedInput struct {
-	Index    int
-	Analyzer string
+	Index      int
+	Analyzer   string
+	APIVersion string
 }
 
 type Record struct {
@@ -326,7 +329,18 @@ func analyzeInputs(
 				}
 				itemOptions := options
 				itemOptions.Analyzer = selected.Analyzer
-				item := analyzeWithProgress(itemCtx, client, inputs[index], index, llm, itemOptions)
+				selectedClient := client
+				var item outcome
+				if selected.APIVersion != "" {
+					if options.ClientForVersion == nil {
+						item.err = invalid("unsupported_selection_version", "This analysis cannot select an API version.")
+					} else {
+						selectedClient, item.err = options.ClientForVersion(itemCtx, selected.APIVersion)
+					}
+				}
+				if item.err == nil {
+					item = analyzeWithProgress(itemCtx, selectedClient, inputs[index], index, llm, itemOptions)
+				}
 				item.index, item.analyzer = index, selected.Analyzer
 				if !options.CaptureResponse && options.OnResponse == nil {
 					item.response = nil

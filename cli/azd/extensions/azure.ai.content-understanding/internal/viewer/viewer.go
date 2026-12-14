@@ -52,6 +52,7 @@ type Session struct {
 	batch               []*batchDocument
 	batchAnalysis       *fileAnalysis
 	onDemand            *onDemandSession
+	catalog             *viewerCatalog
 	storedResult        *storedBatchResult
 	listener            net.Listener
 	server              *http.Server
@@ -212,8 +213,8 @@ func (s *Session) documentData(
 	data := documentSession{
 		Name: s.sourceInfo.Name(), Result: response, Labels: s.labels, Warnings: s.warnings,
 	}
-	if s.sourceType != "" {
-		data.Source = new("./source/" + url.PathEscape(s.sourceInfo.Name()))
+	if source := s.sourceURL(); source != "" {
+		data.Source = &source
 	} else if strings.EqualFold(filepath.Ext(s.sourceInfo.Name()), ".zip") {
 		previews, err := newZIPPreviews(ctx, s.source, s.sourceInfo.Size(), response)
 		if err := ctx.Err(); err != nil {
@@ -375,6 +376,10 @@ func (s *Session) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
 		http.NotFound(writer, request)
 		return
 	}
+	if name == "analyzers" && s.catalog != nil {
+		s.serveAnalyzerCatalog(writer, request)
+		return
+	}
 	if s.onDemand != nil && s.serveOnDemand(writer, request, name) {
 		return
 	}
@@ -414,7 +419,7 @@ func (s *Session) serveResource(writer http.ResponseWriter, request *http.Reques
 		http.Error(writer, "Method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	if s.sourceType != "" && name == s.sourcePath {
+	if s.isSourceResource(name) {
 		if !s.sourceUnchanged() {
 			http.Error(writer, "The viewer source is no longer available or has changed.", http.StatusGone)
 			return
@@ -590,6 +595,17 @@ func serveViewerPreference[T bool | string](
 	}
 }
 
+func (s *Session) sourceURL() string {
+	if s.sourceType == "" {
+		return ""
+	}
+	return "./source/" + url.PathEscape(s.sourceInfo.Name())
+}
+
+func (s *Session) isSourceResource(name string) bool {
+	return s.sourceType != "" && name == s.sourcePath
+}
+
 func (s *Session) sourceUnchanged() bool {
 	info, err := s.source.Stat()
 	return err == nil && info.Mode().IsRegular() && info.Size() == s.sourceInfo.Size() &&
@@ -602,6 +618,10 @@ func (s *Session) Close() error {
 		listenerErr := s.listener.Close()
 		if errors.Is(listenerErr, net.ErrClosed) {
 			listenerErr = nil
+		}
+		if s.catalog != nil {
+			s.catalog.load.Lock()
+			defer s.catalog.load.Unlock()
 		}
 		if errors.Join(serverErr, listenerErr, s.closeSources()) != nil {
 			s.closeErr = localError(exterrors.CodeViewerCloseFailed,

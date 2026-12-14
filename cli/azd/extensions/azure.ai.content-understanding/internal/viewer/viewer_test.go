@@ -111,7 +111,7 @@ func TestBatchViewerKeepsDocumentsAndFailuresSeparate(t *testing.T) {
 	}, nil), context.Canceled)
 }
 
-func TestFileAnalysisRejectsRepeatedSubmissionsAndSuggestsOnlyForMatchingFormats(t *testing.T) {
+func TestFileAnalysisPreviewsSourcesAndRejectsRepeatedSubmissions(t *testing.T) {
 	t.Setenv("AZD_CONFIG_DIR", t.TempDir())
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
@@ -142,7 +142,12 @@ func TestFileAnalysisRejectsRepeatedSubmissionsAndSuggestsOnlyForMatchingFormats
 	}
 	done := make(chan error, 1)
 	go func() {
-		done <- batch.ShowFileAnalysis(ctx, plan, []string{"custom", "prebuilt-layout"}, nil,
+		done <- batch.ShowFileAnalysis(ctx, plan, AnalyzerCatalog{
+			Versions: []string{cuclient.DefaultAPIVersion}, DefaultVersion: cuclient.DefaultAPIVersion,
+			List: func(_ context.Context, version string) (string, []string, error) {
+				return version, []string{"custom", "prebuilt-layout"}, nil
+			},
+		}, nil,
 			func(ctx context.Context, selected <-chan analysis.SelectedInput, publish func(int, BatchResult)) error {
 				for {
 					select {
@@ -201,11 +206,27 @@ func TestFileAnalysisRejectsRepeatedSubmissionsAndSuggestsOnlyForMatchingFormats
 	}
 	files := loadFiles()
 	require.Equal(t, "reused", files[0].Status)
+	assert.Equal(t, "2027-01-01", files[0].APIVersion)
 	require.Equal(t, "pending", files[1].Status)
 	require.Equal(t, "pending", files[2].Status)
+	assert.Empty(t, files[0].PreviewURL)
+	assert.Equal(t, "./source/first.pdf", files[1].PreviewURL)
+	assert.Equal(t, "./source/other.png", files[3].PreviewURL)
 	response, _ := viewerRequest(t, client, http.MethodGet, address+"documents/2/session.json", nil)
 	assert.Equal(t, http.StatusNotFound, response.StatusCode)
+	response, source := viewerRequest(t, client, http.MethodGet, address+"documents/2/source/first.pdf",
+		map[string]string{"Range": "bytes=0-4"})
+	require.Equal(t, http.StatusPartialContent, response.StatusCode)
+	assert.Equal(t, "%PDF-", string(source))
+	response, source = viewerRequest(t, client, http.MethodGet, address+"documents/4/source/other.png", nil)
+	require.Equal(t, http.StatusOK, response.StatusCode)
+	assert.Equal(t, "image/png", response.Header.Get("Content-Type"))
+	assert.Equal(t, []byte{137, 80, 78, 71, 13, 10, 26, 10}, source)
 	assert.Empty(t, started, "viewing pending files does not schedule analysis")
+	response, _ = viewerRequest(t, client, http.MethodGet, address+"analyzers?api-version=2026-06-01-preview", nil)
+	assert.Equal(t, http.StatusBadRequest, response.StatusCode, "an explicit version is locked")
+	response, _ = viewerRequest(t, client, http.MethodGet, address+"analyzers", nil)
+	assert.Equal(t, http.StatusOK, response.StatusCode)
 	post("1", "custom", "", http.StatusConflict)
 	post("2", "unlisted", "", http.StatusBadRequest)
 	post("2", "custom", "https://unrelated.example", http.StatusForbidden)
@@ -213,7 +234,7 @@ func TestFileAnalysisRejectsRepeatedSubmissionsAndSuggestsOnlyForMatchingFormats
 	post("2", "prebuilt-layout", "", http.StatusConflict)
 	select {
 	case job := <-started:
-		assert.Equal(t, analysis.SelectedInput{Index: 1, Analyzer: "custom"}, job)
+		assert.Equal(t, analysis.SelectedInput{Index: 1, Analyzer: "custom", APIVersion: cuclient.DefaultAPIVersion}, job)
 	case <-ctx.Done():
 		t.Fatal("the selected job was not received")
 	}

@@ -38,24 +38,32 @@ func (s *Session) SetAnalyzerDefinitionLoader(id, version string, load AnalyzerD
 	s.definitions = &analyzerDefinitions{fallback: analyzerDefinitionTarget{id: id, version: version}, load: load}
 }
 
-func (d *analyzerDefinitions) bind(response json.RawMessage) error {
-	type metadata struct {
-		ID       string `json:"analyzerId"`
-		Version  string `json:"apiVersion"`
-		Contents []struct {
-			ID string `json:"analyzerId"`
-		} `json:"contents"`
-	}
+type resultMetadata struct {
+	ID       string `json:"analyzerId"`
+	Version  string `json:"apiVersion"`
+	Contents []struct {
+		ID string `json:"analyzerId"`
+	} `json:"contents"`
+}
+
+func readResultMetadata(response json.RawMessage) (resultMetadata, error) {
 	var envelope struct {
-		metadata
-		Result *metadata `json:"result"`
+		resultMetadata
+		Result *resultMetadata `json:"result"`
 	}
 	if err := json.Unmarshal(response, &envelope); err != nil {
-		return err
+		return resultMetadata{}, err
 	}
-	result := envelope.metadata
 	if envelope.Result != nil {
-		result = *envelope.Result
+		return *envelope.Result, nil
+	}
+	return envelope.resultMetadata, nil
+}
+
+func (d *analyzerDefinitions) bind(response json.RawMessage) error {
+	result, err := readResultMetadata(response)
+	if err != nil {
+		return err
 	}
 	id := result.ID
 	if id == "" {

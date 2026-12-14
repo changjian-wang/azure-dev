@@ -5,7 +5,6 @@ package cmd
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"io"
 	"sync"
@@ -37,6 +36,15 @@ func runOnDemand(
 		return commandError(exterrors.CodeConflictingArguments, "An empty Viewer only offers JSON result downloads.",
 			"Omit --output or use --output json.")
 	}
+	version := options.service.APIVersion
+	if version != "" {
+		if _, err := cuclient.NormalizeAPIVersion(version); err != nil {
+			return err
+		}
+		if _, err := analysisMode(options.inline, version); err != nil {
+			return err
+		}
+	}
 
 	output := &onDemandOutput{writer: cmd.ErrOrStderr()}
 	page, err := prepare(cmd.Context(), nil, output)
@@ -45,53 +53,15 @@ func runOnDemand(
 	}
 	defer func() { resultErr = errors.Join(resultErr, page.Close()) }()
 
-	var lock sync.Mutex
-	var live *serviceSession
-	closed := false
-	defer func() {
-		lock.Lock()
-		defer lock.Unlock()
-		closed = true
-		if live != nil {
-			live.close()
-		}
-	}()
-	connect := func(ctx context.Context) (*serviceSession, error) {
-		lock.Lock()
-		defer lock.Unlock()
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		if closed {
-			return nil, context.Canceled
-		}
-		if live == nil {
-			request := &cobra.Command{}
-			request.SetContext(ctx)
-			request.SetErr(output)
-			session, err := open(request, extCtx, options.service)
-			if err != nil {
-				return nil, err
-			}
-			if _, err := analysisMode(options.inline, session.apiVersion); err != nil {
-				session.close()
-				return nil, err
-			}
-			live = session
-		}
-		return live, nil
-	}
+	connect, closeServices := viewerServicePool(extCtx, open, options.service, output, nil)
+	defer closeServices()
+	catalog := viewerCatalog(connect, version, version != "" && cmd.Flags().Changed("api-version"), options.inline)
 	return page.ShowOnDemand(cmd.Context(), viewer.OnDemandOptions{
-		Concurrency: options.concurrency, FixedAnalyzer: options.service.DefaultAnalyzer,
-		List: func(ctx context.Context) ([]string, error) {
-			session, err := connect(ctx)
-			if err != nil {
-				return nil, err
-			}
-			return readyViewerAnalyzers(ctx, session.client)
-		},
-		Analyze: func(ctx context.Context, destination analysis.Output, id string, resume cuclient.ResumeAnalysis) error {
-			session, err := connect(ctx)
+		Concurrency: options.concurrency, FixedAnalyzer: options.service.DefaultAnalyzer, Catalog: catalog,
+		Analyze: func(
+			ctx context.Context, outputFile analysis.Output, id, version string, resume cuclient.ResumeAnalysis,
+		) error {
+			session, err := connect(ctx, version)
 			if err != nil {
 				return &cuclient.AnalysisFailure{Err: err, Retryable: resume == nil, Resume: resume}
 			}
@@ -102,11 +72,11 @@ func runOnDemand(
 			ctx, flush := collectCUTiming(ctx, output, options.timing)
 			defer flush()
 			execution, err := analysis.Execute(ctx, session.client,
-				analysis.Plan{Outputs: []analysis.Output{destination}, Existing: "error"},
+				analysis.Plan{Outputs: []analysis.Output{outputFile}, Existing: "error"},
 				analysis.RunOptions{Analyzer: id, Mode: mode, Concurrency: 1, Usage: options.usage, Reuse: options.reuse,
 					ResumeAnalysis: resume})
 			if options.reuse {
-				err = errors.Join(err, writeAnalyzeReuse(output, []analysis.Input{destination.Input}, execution))
+				err = errors.Join(err, writeAnalyzeReuse(output, []analysis.Input{outputFile.Input}, execution))
 			}
 			if err != nil && len(execution.Records) == 1 && execution.Records[0].Failure != nil {
 				failure := *execution.Records[0].Failure
@@ -115,15 +85,7 @@ func runOnDemand(
 			}
 			return err
 		},
-		Definition: func(ctx context.Context, id, version string) (json.RawMessage, error) {
-			session, err := connect(ctx)
-			if err != nil {
-				return nil, err
-			}
-			service := options.service
-			service.Endpoint = session.endpoint
-			return viewerAnalyzerDefinitions(extCtx, open, service, output, session)(ctx, id, version)
-		},
+		Definition: viewerDefinitionLoader(connect),
 	})
 }
 

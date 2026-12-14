@@ -345,6 +345,7 @@ func runAnalyzeCommand(
 	if !fileAnalysis && slices.ContainsFunc(plan.Outputs, func(output analysis.Output) bool { return !output.Skipped }) {
 		beforeAnalysis = session.extraHeadersNotice
 	}
+	var selectedClient func(context.Context, string) (cuclient.Client, error)
 	run := func(ctx context.Context, selections <-chan analysis.SelectedInput, onRecord func(int, analysis.Record),
 	) (analysis.Execution, error) {
 		timingCtx, flushTiming := collectCUTiming(ctx, cmd.ErrOrStderr(), options.timing)
@@ -353,7 +354,7 @@ func runAnalyzeCommand(
 				return analysis.Execute(ctx, session.client, plan, analysis.RunOptions{
 					Analyzer: session.analyzer, Mode: mode, Concurrency: options.concurrency, Usage: options.usage,
 					Reuse: options.reuse, Progress: progress, CaptureResponse: options.view && !batch,
-					OnResponse: onResponse, Selected: selections, OnRecord: onRecord,
+					OnResponse: onResponse, Selected: selections, ClientForVersion: selectedClient, OnRecord: onRecord,
 				})
 			})
 		flushTiming()
@@ -369,11 +370,19 @@ func runAnalyzeCommand(
 		load = viewerAnalyzerDefinitions(extCtx, open, serviceOptions, cmd.ErrOrStderr(), session)
 	}
 	if fileAnalysis {
-		analyzers, err := readyViewerAnalyzers(ctx, session.client)
-		if err != nil {
-			return err
+		output := &onDemandOutput{writer: cmd.ErrOrStderr()}
+		connect, closeServices := viewerServicePool(extCtx, open, options.service, output, session)
+		defer closeServices()
+		pinned := cmd.Flags().Changed("api-version") && options.service.APIVersion != ""
+		catalog := viewerCatalog(connect, session.apiVersion, pinned, options.inline)
+		selectedClient = func(ctx context.Context, version string) (cuclient.Client, error) {
+			session, err := connect(ctx, version)
+			if err != nil {
+				return nil, err
+			}
+			return session.client, nil
 		}
-		return view.ShowFileAnalysis(ctx, plan, analyzers, load,
+		return view.ShowFileAnalysis(ctx, plan, catalog, viewerDefinitionLoader(connect),
 			func(ctx context.Context, selected <-chan analysis.SelectedInput, publish func(int, viewer.BatchResult)) error {
 				execution, err := run(ctx, selected, func(index int, record analysis.Record) {
 					publish(index, batchViewerResult(index, record, captured))

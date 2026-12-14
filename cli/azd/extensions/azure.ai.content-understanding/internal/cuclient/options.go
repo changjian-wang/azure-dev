@@ -22,6 +22,11 @@ const cognitiveServicesScope = "https://cognitiveservices.azure.com/.default"
 // APIVersionChoices describes accepted values for CLI help and diagnostics.
 const APIVersionChoices = client.APIVersionChoices
 
+// KnownAPIVersions returns the named versions offered by the Viewer.
+func KnownAPIVersions() []string {
+	return []string{DefaultAPIVersion, PreviewAPIVersion, client.APIVersion2027}
+}
+
 var resourceEndpointHostPattern = regexp.MustCompile(
 	`^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.(?:services\.ai\.azure\.com|cognitiveservices\.azure\.com)$`,
 )

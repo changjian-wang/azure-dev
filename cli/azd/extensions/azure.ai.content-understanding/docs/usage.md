@@ -483,10 +483,27 @@ This sets `TMPDIR` for this invocation only. Viewer creates a private staging
 directory under it and removes the staging directory on exit.
 
 Choose **Add files** or drop one or more local files into Viewer. Adding a file
-stages it on this computer; it does not submit analysis. The CLI lists
-available analyzers when needed. Choose an analyzer for each new file, then
-select **Analyze file** to send only that file to the configured CU resource.
+stages it on this computer; it does not submit analysis. For a PDF or a
+supported image, Viewer displays the selected file locally before offering
+the analyzer choice. If the preview is unavailable, you can still choose an
+analyzer. The CLI lists available analyzers when needed. Select **Analyze file**
+to send only that file to the configured CU resource.
 An explicit `--analyzer` preselects and locks the choice.
+Open **Analyzer** or **New analyzer** to search the available IDs without
+regard to case. Clear **Include custom analyzers** to show only prebuilt
+analyzers. The filter is shared in the current Viewer session and does not
+change the current selection. Choose a match by clicking it or pressing
+Enter after navigating with the arrow keys. Escape closes the list without
+changing the selection. Searching, filtering, and selecting do not submit
+analysis.
+Use **API version** to choose the version for the next analysis. The
+analyzer list follows that version, and a choice that is no longer available
+must be selected again. The initial setting follows CLI configuration.
+Passing `--api-version` explicitly locks the setting. Each submitted
+operation, including status checks, continues to use its original version.
+In **Files**, enable **Show API version** to see the version recorded by each
+result. The column is hidden by default, and missing versions are shown as
+an em dash.
 Viewer doesn't infer an analyzer from the document or a previous file and
 doesn't submit a separate OCR request before analysis.
 
@@ -546,9 +563,10 @@ azd ai cu-pr analyze first.pdf second.pdf --view --output json
   file unchanged.
 - In an interactive terminal with multiple local files and no `--analyzer` or
   `--no-prompt`, the Viewer opens first if any files still need analysis. Select
-  a pending file, choose an analyzer in the source pane's file card, and select
-  **Analyze file** to submit only that file. Each new file requires an explicit
-  choice. Switching files never submits an analysis.
+  a pending file to preview it locally if supported, then choose the API
+  version and analyzer and select **Analyze file** to submit only that file. An unavailable preview
+  does not prevent analyzer selection. Each new file requires an explicit choice.
+  Switching files never submits an analysis.
 - An in-flight, completed, or reused file cannot be submitted again from the
   same Viewer session. A failed attempt shows its reason and is not retried
   automatically. To reuse complete results on a later run, use

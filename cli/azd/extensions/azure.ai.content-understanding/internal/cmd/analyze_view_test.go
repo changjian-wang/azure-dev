@@ -42,8 +42,10 @@ type fakeAnalyzeViewer struct {
 	writer                        io.Writer
 	prepareErr, showErr, closeErr error
 	onShow                        func()
-	onFileAnalysis                func(context.Context, analysis.Plan, []string, viewer.BatchAnalysisRunner) error
-	onDemand                      func(context.Context, viewer.OnDemandOptions) error
+	onFileAnalysis                func(
+		context.Context, analysis.Plan, viewer.AnalyzerCatalog, viewer.BatchAnalysisRunner,
+	) error
+	onDemand func(context.Context, viewer.OnDemandOptions) error
 }
 
 func (v *fakeAnalyzeViewer) prepare(
@@ -92,10 +94,10 @@ func (v *fakeAnalyzeViewer) Show(_ context.Context, response json.RawMessage, fi
 }
 
 func (v *fakeAnalyzeViewer) ShowFileAnalysis(
-	ctx context.Context, plan analysis.Plan, analyzers []string, _ viewer.AnalyzerDefinitionLoader,
+	ctx context.Context, plan analysis.Plan, catalog viewer.AnalyzerCatalog, _ viewer.AnalyzerDefinitionLoader,
 	run viewer.BatchAnalysisRunner,
 ) error {
-	return v.onFileAnalysis(ctx, plan, analyzers, run)
+	return v.onFileAnalysis(ctx, plan, catalog, run)
 }
 
 func (v *fakeAnalyzeViewer) ShowOnDemand(ctx context.Context, options viewer.OnDemandOptions) error {
@@ -376,7 +378,7 @@ func TestOnDemandAnalyzesOnlyTheStagedDestinationOnRequest(t *testing.T) {
 		assert.Zero(t, f.opens)
 		input, err := analysis.DiscoverFile(ctx, source)
 		require.NoError(t, err)
-		return options.Analyze(ctx, analysis.Output{Input: input, Path: new(destination)}, options.FixedAnalyzer, nil)
+		return options.Analyze(ctx, analysis.Output{Input: input, Path: new(destination)}, options.FixedAnalyzer, "", nil)
 	}}
 	_, _, err := f.executeNamedWithViewer(t.Context(), "view", view.prepare, "--analyzer", "prebuilt-layout")
 	require.NoError(t, err)
@@ -408,13 +410,13 @@ func TestOnDemandRecoverySavesTheOriginalOperationWithoutResubmitting(t *testing
 		input, err := analysis.DiscoverFile(ctx, source)
 		require.NoError(t, err)
 		output := analysis.Output{Input: input, Path: new(destination)}
-		err = options.Analyze(ctx, output, options.FixedAnalyzer, nil)
+		err = options.Analyze(ctx, output, options.FixedAnalyzer, "", nil)
 		failure, known := errors.AsType[*cuclient.AnalysisFailure](err)
 		require.True(t, known)
 		require.NotNil(t, failure.Resume)
 		assert.False(t, failure.Retryable)
 		require.NoFileExists(t, destination)
-		return options.Analyze(ctx, output, options.FixedAnalyzer, failure.Resume)
+		return options.Analyze(ctx, output, options.FixedAnalyzer, "", failure.Resume)
 	}}
 	_, _, err := f.executeNamedWithViewer(t.Context(), "view", view.prepare, "--analyzer", "prebuilt-layout")
 	require.NoError(t, err)
@@ -770,22 +772,41 @@ func TestAnalyzeBatchViewSubmitsOnlySelectedFilesAndTheirAnalyzers(t *testing.T)
 			return cuclient.AnalyzeResponse{JSON: json.RawMessage(analyzeEnvelope)}, nil
 		},
 	}
-	open := func(*cobra.Command, *azdext.ExtensionContext, config.Options) (*serviceSession, error) {
-		return &serviceSession{client: client, analyzer: "prebuilt-layout", apiVersion: cuclient.DefaultAPIVersion,
+	preview := &analyzeFake{
+		list: func(context.Context) ([]cuclient.Analyzer, error) {
+			return []cuclient.Analyzer{{ID: "prebuilt-layout", Status: "ready"}}, nil
+		},
+		call: func(ctx context.Context, request cuclient.AnalyzeRequest) (cuclient.AnalyzeResponse, error) {
+			assert.Equal(t, "prebuilt-layout", request.AnalyzerID, "only the preview selection uses the preview client")
+			return client.call(ctx, request)
+		},
+	}
+	open := func(_ *cobra.Command, _ *azdext.ExtensionContext, options config.Options) (*serviceSession, error) {
+		selected, version := client, cuclient.DefaultAPIVersion
+		if options.APIVersion == cuclient.PreviewAPIVersion {
+			selected, version = preview, options.APIVersion
+		}
+		return &serviceSession{client: selected, analyzer: "prebuilt-layout", apiVersion: version,
 			endpoint: "https://test.services.ai.azure.com/contentunderstanding", close: func() {}}, nil
 	}
 	view := &fakeAnalyzeViewer{onFileAnalysis: func(
-		ctx context.Context, plan analysis.Plan, analyzers []string, run viewer.BatchAnalysisRunner,
+		ctx context.Context, plan analysis.Plan, catalog viewer.AnalyzerCatalog, run viewer.BatchAnalysisRunner,
 	) error {
 		assert.Zero(t, client.calls.Load())
 		assert.True(t, plan.Outputs[0].Skipped)
+		version, analyzers, err := catalog.List(ctx, catalog.DefaultVersion)
+		require.NoError(t, err)
+		assert.Equal(t, cuclient.DefaultAPIVersion, version)
 		assert.Equal(t, []string{"custom", "prebuilt-layout"}, analyzers)
+		previewVersion, previewAnalyzers, err := catalog.List(ctx, cuclient.PreviewAPIVersion)
+		require.NoError(t, err)
+		assert.Equal(t, []string{"prebuilt-layout"}, previewAnalyzers)
 		selected := make(chan analysis.SelectedInput, 2)
-		selected <- analysis.SelectedInput{Index: 2, Analyzer: "prebuilt-layout"}
-		selected <- analysis.SelectedInput{Index: 1, Analyzer: "custom"}
+		selected <- analysis.SelectedInput{Index: 2, Analyzer: "prebuilt-layout", APIVersion: previewVersion}
+		selected <- analysis.SelectedInput{Index: 1, Analyzer: "custom", APIVersion: version}
 		close(selected)
 		published := map[int]string{}
-		err := run(ctx, selected, func(index int, result viewer.BatchResult) {
+		err = run(ctx, selected, func(index int, result viewer.BatchResult) {
 			assert.FileExists(t, result.Path, "publish happens after saving")
 			published[index] = result.Analyzer
 		})
@@ -800,7 +821,8 @@ func TestAnalyzeBatchViewSubmitsOnlySelectedFilesAndTheirAnalyzers(t *testing.T)
 	cmd.SetErr(io.Discard)
 	require.NoError(t, runAnalyzeCommand(cmd, &azdext.ExtensionContext{OutputFormat: "json"}, open,
 		view.prepare, options, files, true))
-	assert.EqualValues(t, 2, client.calls.Load())
+	assert.EqualValues(t, 1, client.calls.Load())
+	assert.EqualValues(t, 1, preview.calls.Load())
 	assert.Contains(t, stdout.String(), "not analyzed in Viewer")
 	assert.NoFileExists(t, files[3]+".result.json")
 	saved, err := os.ReadFile(files[0] + ".result.json")
