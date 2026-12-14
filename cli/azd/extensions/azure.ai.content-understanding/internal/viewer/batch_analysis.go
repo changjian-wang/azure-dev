@@ -22,14 +22,12 @@ import (
 type BatchAnalysisRunner func(context.Context, <-chan analysis.SelectedInput, func(int, BatchResult)) error
 
 type fileAnalysis struct {
-	mu           sync.RWMutex
-	files        []batchEntry
-	analyzers    []string
-	plan         analysis.Plan
-	selected     chan analysis.SelectedInput
-	pending      int
-	lastAnalyzer string
-	lastType     string
+	mu        sync.RWMutex
+	files     []batchEntry
+	analyzers []string
+	plan      analysis.Plan
+	selected  chan analysis.SelectedInput
+	pending   int
 }
 
 // ShowFileAnalysis shows existing results and accepts explicit choices for pending files.
@@ -78,10 +76,6 @@ func (s *Session) ShowFileAnalysis(
 			state.mu.Lock()
 			defer state.mu.Unlock()
 			state.files[index] = file
-			if file.Status == "ready" {
-				state.lastAnalyzer = result.Analyzer
-				state.lastType = s.batch[index].session.sourceType
-			}
 		})
 		if workCtx.Err() == nil {
 			state.finish()
@@ -95,21 +89,10 @@ func (s *Session) batchAnalysisJSON() ([]byte, error) {
 	state.mu.RLock()
 	files := slices.Clone(state.files)
 	analyzers := state.analyzers
-	lastAnalyzer, lastType := state.lastAnalyzer, state.lastType
 	state.mu.RUnlock()
-	interactive := false
-	for index := range files {
-		switch files[index].Status {
-		case "pending":
-			interactive = true
-			if lastType != "" && lastType == s.batch[index].session.sourceType {
-				files[index].SuggestedAnalyzer = lastAnalyzer
-			}
-		case "analyzing":
-			interactive = true
-		}
-	}
-	if !interactive {
+	if !slices.ContainsFunc(files, func(file batchEntry) bool {
+		return file.Status == "pending" || file.Status == "analyzing"
+	}) {
 		analyzers = nil
 	}
 	return s.batchJSON(batchIndex{Files: files, Analyzers: analyzers})

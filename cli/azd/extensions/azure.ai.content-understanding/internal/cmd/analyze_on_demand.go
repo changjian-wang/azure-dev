@@ -90,23 +90,6 @@ func runOnDemand(
 			}
 			return readyViewerAnalyzers(ctx, session.client)
 		},
-		ReadForRecommendation: func(ctx context.Context, input analysis.Input, firstPageOnly bool) (json.RawMessage, error) {
-			file, err := input.Open()
-			if err != nil {
-				return nil, err
-			}
-			session, err := connect(ctx)
-			if err != nil {
-				return nil, errors.Join(err, file.Close())
-			}
-			response, err := session.client.Analyze(ctx, cuclient.AnalyzeRequest{
-				AnalyzerID:    "prebuilt-read",
-				Mode:          cuclient.AnalysisModeAsync,
-				FirstPageOnly: firstPageOnly,
-				Input:         cuclient.Input{Body: file, ContentType: "application/octet-stream"},
-			})
-			return response.JSON, errors.Join(err, file.Close())
-		},
 		Analyze: func(ctx context.Context, destination analysis.Output, id string, resume cuclient.ResumeAnalysis) error {
 			session, err := connect(ctx)
 			if err != nil {

@@ -8,15 +8,14 @@ not served to the browser.
 ## Current source
 
 - Repository: cu-viewer.
-- Source: `9e77c58535975987cfcb407fb780eada9e729c1a` on `feature/cu-analyze-view`.
+- Source: `11f075113459c5806b61837cfbd23dfb8d508e51` on `feature/cu-analyze-view`.
 - Included changes: Batch sessions have a collapsible, compact Files list with file-type icons using the ZIP contents palette, name and directory search, match counts, and a Reused badge for previously saved results. The Viewer loads one document and result at a time. Single-document sessions keep their previous layout.
   Both Files layouts hide the scrollbar and show a page-down button when more files are below. The expanded button spans the file rows. The collapsed rail keeps the file icons clickable, with full filenames on hover and a Theme popup at the bottom.
-  Interactive batches without a CLI analyzer show a source-pane card with the file-type icon, analyzer selection and any suggestion, and an Analyze file button. File navigation does not submit analysis.
+  Interactive batches without a CLI analyzer show a source-pane card with a file-type icon and a manual analyzer choice. File navigation does not submit analysis; choose Analyze file to analyze that file.
   Empty on-demand sessions accept local files through the picker or drag and drop, then offer a full JSON download for each completed analysis. A completed file's More actions button and context menu open the same compact Change analyzer menu beside the row. The previous result stays available until a replacement succeeds.
   A confirmed first failure keeps the staged file and analyzer card for an explicit retry. If the result is uncertain, Check analysis status can continue polling the original operation without resubmitting.
   A disconnected local session shows a short notice above the main workspace instead of in the Files list.
-  Pending PDFs check local text layers in bounded batches, including long PDFs. A consistent invoice or receipt can get a specialized recommendation; mixed documents and multi-page bank statements can get Layout. For a single-page scan or PNG/JPEG, Get recommendation explicitly submits one page of Azure OCR, separate from field extraction.
-  Change analyzer can suggest an available analyzer for a clear, single-page English receipt or invoice using the saved OCR or Markdown. Use recommendation fills the selector without submitting.
+  New files do not inherit an analyzer from a previous file. Viewer does not infer a choice from document content or submit separate OCR. Change analyzer requires an explicit alternative. Analyzer selectors indicate keyboard focus using their existing border.
   The Viewer reads `2027-01-01` document results without dropping support for earlier versions.
   The `contents` button opens a keyboard-accessible file tree with names, icons, and original zero-based indices. Folder groups are not selectable; the active or hovered entry's full path appears below the tree.
   When the selected content has no source preview, its Markdown appears under an orange-on-dark-gray `Source preview unavailable. Showing Markdown.` banner, without the source toolbar or a duplicate Markdown tab. If no Markdown was returned, the banner only reports that the source preview is unavailable. For ZIP sessions the Viewer loads only the preview URL matching the selected content path, when present.
@@ -39,9 +38,9 @@ not served to the browser.
   Result and full-text search show the count between the arrows; the full-text arrows do not select the body.
 - Frontend package version: `0.0.0` (local preview source, not a published npm dependency).
 - Build command: `npm run build:viewer`, using Node.js 22.24.0 and the existing npm lockfile.
-- Imported on: 2026-12-11.
+- Imported on: 2026-12-14.
 - Payload: 229 plain files, including the root licenses.
-- Payload index SHA-256: `cc3d77a72b194098653cbf4b696dae7338cf30b529d91691818496061231e907`.
+- Payload index SHA-256: `81b0984c6402e8f1dd62dfb9aa3dbef50b74da46c84a7ad47eb46b8936ccca61`.
 - Index format: UTF-8 entries sorted by relative POSIX path, each containing the path, NUL, lowercase file SHA-256 and LF. Only served payload files are included, not this README or Go source.
 
 This local preview includes the header-free shell, pointer-transparent temporary

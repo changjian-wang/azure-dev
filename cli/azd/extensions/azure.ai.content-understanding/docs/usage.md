@@ -471,11 +471,24 @@ azd ai cu-pr view
 azd ai cu-pr analyze --view
 ```
 
+On macOS or Linux, if Viewer cannot create private session storage, run it
+with `TMPDIR` set to a writable directory on a supported local filesystem. For
+example, use the resolved path to your local home directory:
+
+```bash name="Open Viewer with a private temporary directory"
+(cu_tmp=$(cd -P && pwd -P) && TMPDIR=$cu_tmp azd ai cu-pr view)
+```
+
+This sets `TMPDIR` for this invocation only. Viewer creates a private staging
+directory under it and removes the staging directory on exit.
+
 Choose **Add files** or drop one or more local files into Viewer. Adding a file
 stages it on this computer; it does not submit analysis. The CLI lists
-available analyzers when needed. Select a file, choose an analyzer, and select
-**Analyze file** to send only that file to the configured CU resource.
+available analyzers when needed. Choose an analyzer for each new file, then
+select **Analyze file** to send only that file to the configured CU resource.
 An explicit `--analyzer` preselects and locks the choice.
+Viewer doesn't infer an analyzer from the document or a previous file and
+doesn't submit a separate OCR request before analysis.
 
 If the first analysis definitively fails, the file stays in **Files** as
 **Failed**. Keep or change the analyzer and explicitly choose **Retry analysis**
@@ -486,22 +499,6 @@ continues polling the original operation without resubmitting the document.
 If the local Viewer session disconnects, a short notice above the main area
 asks you to reopen Viewer from the CLI. The file list keeps its status badges,
 and individual analysis errors remain in the file's analysis card.
-
-For a pending PDF, Viewer checks all pages' text layers locally, in batches of
-at most 20 pages and 64 KiB of text. It doesn't collect the complete text at once.
-It can recommend an available invoice or receipt analyzer when every page
-clearly indicates the same type. If pages indicate different types, or all
-pages of a multi-page PDF are recognized as bank statements, Viewer recommends
-`prebuilt-layout` when available. It reads text and tables without extracting
-type-specific fields. If the evidence is inconclusive, choose an analyzer
-manually. Viewer doesn't submit recommendation OCR for multi-page PDFs.
-
-For a single-page scanned PDF or a PNG/JPEG, choose
-**Get recommendation** to explicitly upload the file for one page of
-`prebuilt-read` OCR. OCR charges apply, and Viewer submits at most one
-recommendation OCR request per file in the session. It does not extract fields
-or produce a JSON download. **Use recommendation** only fills the selector.
-These suggestions aren't offered with `--analyzer`.
 
 The session keeps just one copy of identical file contents, even when the names
 differ, and never resubmits a file automatically. Select
@@ -517,11 +514,6 @@ file or press `Shift+F10`, including in the collapsed rail. Choose a different
 analyzer and select **Reanalyze file** to submit. This may incur charges. The
 previous result remains viewable and downloadable until the replacement
 succeeds. This action is unavailable with an explicit `--analyzer`.
-
-**Change analyzer** can recommend a ready prebuilt analyzer for a single-page
-English receipt or invoice with clear evidence in the existing OCR or Markdown.
-The recommendation is local and needs no extra service request. **Use
-recommendation** fills the selector; it does not submit analysis.
 
 This mode requires browser interaction and does not accept `--no-prompt` or
 CLI output paths and policies (`--output-file`, `--output-dir`, `--report-file`,
@@ -555,9 +547,8 @@ azd ai cu-pr analyze first.pdf second.pdf --view --output json
 - In an interactive terminal with multiple local files and no `--analyzer` or
   `--no-prompt`, the Viewer opens first if any files still need analysis. Select
   a pending file, choose an analyzer in the source pane's file card, and select
-  **Analyze file** to submit only that file. If the last successful choice analyzed the same
-  detected file format, it is preselected; otherwise choose explicitly. A
-  preselection or file switch never submits an analysis.
+  **Analyze file** to submit only that file. Each new file requires an explicit
+  choice. Switching files never submits an analysis.
 - An in-flight, completed, or reused file cannot be submitted again from the
   same Viewer session. A failed attempt shows its reason and is not retried
   automatically. To reuse complete results on a later run, use

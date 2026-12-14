@@ -261,12 +261,8 @@ func (c *RESTTransport) Analyze(ctx context.Context, request AnalyzeRequest) (An
 		if request.Mode == AnalysisModeInline {
 			value, err = c.client.AnalyzeBinaryInline(ctx, request.AnalyzerID, body, contentType)
 		} else {
-			inputRange := ""
-			if request.FirstPageOnly {
-				inputRange = "1"
-			}
 			submit = func(ctx context.Context) (*runtime.Poller[restclient.AnalyzeResponse], error) {
-				return c.client.BeginAnalyzeBinaryRange(ctx, request.AnalyzerID, body, contentType, inputRange)
+				return c.client.BeginAnalyzeBinary(ctx, request.AnalyzerID, body, contentType)
 			}
 		}
 	} else {

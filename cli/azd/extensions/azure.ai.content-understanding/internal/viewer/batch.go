@@ -35,15 +35,13 @@ type BatchResult struct {
 }
 
 type batchEntry struct {
-	ID                string                 `json:"id"`
-	Name              string                 `json:"name"`
-	Directory         string                 `json:"directory"`
-	Status            string                 `json:"status"`
-	Message           string                 `json:"message,omitempty"`
-	SuggestedAnalyzer string                 `json:"suggestedAnalyzer,omitempty"`
-	ResultState       *onDemandResultState   `json:"resultState,omitempty"`
-	Recommendation    *pendingRecommendation `json:"recommendation,omitempty"`
-	AnalysisAttempt   *onDemandAttempt       `json:"analysisAttempt,omitempty"`
+	ID              string               `json:"id"`
+	Name            string               `json:"name"`
+	Directory       string               `json:"directory"`
+	Status          string               `json:"status"`
+	Message         string               `json:"message,omitempty"`
+	ResultState     *onDemandResultState `json:"resultState,omitempty"`
+	AnalysisAttempt *onDemandAttempt     `json:"analysisAttempt,omitempty"`
 }
 
 type batchDocument struct {
@@ -209,15 +207,8 @@ func (d *batchDocument) load(ctx context.Context, result BatchResult, load Analy
 	if err != nil {
 		return nil, err
 	}
-	return d.loadResponse(ctx, result, load, body)
-}
-
-func (d *batchDocument) loadResponse(
-	ctx context.Context, result BatchResult, load AnalyzerDefinitionLoader, body json.RawMessage,
-) ([]string, error) {
 	analyzer := result.Analyzer
 	if result.Reused {
-		var err error
 		analyzer, err = savedResultAnalyzer(body)
 		if err != nil {
 			return nil, err

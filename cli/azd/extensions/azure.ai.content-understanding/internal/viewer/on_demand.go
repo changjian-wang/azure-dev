@@ -8,7 +8,6 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
-	"encoding/json"
 	"errors"
 	"io"
 	"io/fs"
@@ -17,6 +16,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -28,6 +28,7 @@ import (
 	viewerstatic "azure.ai.content-understanding/cu-viewer-static"
 	"azure.ai.content-understanding/internal/analysis"
 	"azure.ai.content-understanding/internal/cuclient"
+	"azure.ai.content-understanding/internal/extensionidentity"
 	"azure.ai.content-understanding/internal/exterrors"
 	"azure.ai.content-understanding/internal/localio"
 	azdconfig "github.com/azure/azure-dev/cli/azd/pkg/config"
@@ -41,12 +42,11 @@ const (
 
 // OnDemandOptions connects the local Viewer to the existing CLI analysis pipeline.
 type OnDemandOptions struct {
-	Concurrency           int
-	FixedAnalyzer         string
-	List                  func(context.Context) ([]string, error)
-	Analyze               func(context.Context, analysis.Output, string, cuclient.ResumeAnalysis) error
-	ReadForRecommendation func(context.Context, analysis.Input, bool) (json.RawMessage, error)
-	Definition            AnalyzerDefinitionLoader
+	Concurrency   int
+	FixedAnalyzer string
+	List          func(context.Context) ([]string, error)
+	Analyze       func(context.Context, analysis.Output, string, cuclient.ResumeAnalysis) error
+	Definition    AnalyzerDefinitionLoader
 }
 
 type onDemandSession struct {
@@ -61,17 +61,14 @@ type onDemandSession struct {
 	analyzers []string
 	hashes    map[[sha256.Size]byte]struct{}
 	size      int64
-	lastID    string
-	lastType  string
 }
 
 type onDemandFile struct {
-	entry             batchEntry
-	source            *Session
-	result            *Session
-	output            analysis.Output
-	ocrRecommendation *ocrRecommendation
-	resume            cuclient.ResumeAnalysis
+	entry  batchEntry
+	source *Session
+	result *Session
+	output analysis.Output
+	resume cuclient.ResumeAnalysis
 }
 
 type onDemandAttempt struct {
@@ -80,19 +77,17 @@ type onDemandAttempt struct {
 }
 
 type onDemandResultState struct {
-	AnalyzerID          string `json:"analyzerId"`
-	Version             int    `json:"version"`
-	ChangeToken         string `json:"changeToken,omitempty"`
-	Reanalyzing         bool   `json:"reanalyzing,omitempty"`
-	RecommendedAnalyzer string `json:"recommendedAnalyzer,omitempty"`
+	AnalyzerID  string `json:"analyzerId"`
+	Version     int    `json:"version"`
+	ChangeToken string `json:"changeToken,omitempty"`
+	Reanalyzing bool   `json:"reanalyzing,omitempty"`
 }
 
 type onDemandJob struct {
-	file                  *onDemandFile
-	analyzer              string
-	reanalyze             bool
-	readForRecommendation bool
-	resume                cuclient.ResumeAnalysis
+	file      *onDemandFile
+	analyzer  string
+	reanalyze bool
+	resume    cuclient.ResumeAnalysis
 }
 
 // PrepareOnDemand reserves a local Viewer for files explicitly added in its browser.
@@ -109,11 +104,11 @@ func prepareOnDemand(
 ) (*Session, error) {
 	dir, err := os.MkdirTemp(parent, "cu-viewer-files-")
 	if err != nil {
-		return nil, localError(exterrors.CodeViewerSourceInvalid,
+		return nil, onDemandTempError(
 			"CU Viewer could not create session storage.", "Check the permissions of your temporary directory.")
 	}
 	if _, err := localio.Check(filepath.Join(dir, "check")); err != nil {
-		return nil, errors.Join(localError(exterrors.CodeViewerSourceInvalid,
+		return nil, errors.Join(onDemandTempError(
 			"CU Viewer requires a private temporary directory.", "Set your temporary directory to a private location."),
 			os.Remove(dir))
 	}
@@ -124,6 +119,16 @@ func prepareOnDemand(
 		return nil, errors.Join(err, os.Remove(dir))
 	}
 	return s, nil
+}
+
+func onDemandTempError(message, suggestion string) error {
+	if runtime.GOOS == "darwin" || runtime.GOOS == "linux" {
+		// Shell assignments preserve spaces without quotes that diagnostic redaction would remove.
+		suggestion = "Set TMPDIR to a private, writable local directory without symlinks.\n" +
+			"Retry using your home directory:\n\n" +
+			"  (cu_tmp=$(cd -P && pwd -P) && TMPDIR=$cu_tmp " + extensionidentity.Command + " view)"
+	}
+	return localError(exterrors.CodeViewerSourceInvalid, message, suggestion)
 }
 
 // ShowOnDemand opens the empty workspace and processes explicitly submitted files until cancellation.
@@ -153,11 +158,7 @@ func (s *Session) ShowOnDemand(ctx context.Context, options OnDemandOptions) err
 						if ctx.Err() != nil {
 							return
 						}
-						if job.readForRecommendation {
-							s.runRecommendationOCR(ctx, job.file)
-						} else {
-							s.runOnDemandJob(ctx, job)
-						}
+						s.runOnDemandJob(ctx, job)
 					}
 				}
 			})
@@ -174,11 +175,6 @@ func (s *Session) onDemandJSON() ([]byte, error) {
 	files := make([]batchEntry, len(state.files))
 	for i, file := range state.files {
 		files[i] = file.entry
-		files[i].Recommendation = state.pendingRecommendation(file)
-		if state.options.FixedAnalyzer == "" && file.entry.Status == "pending" &&
-			state.lastType != "" && file.source.sourceType == state.lastType {
-			files[i].SuggestedAnalyzer = state.lastID
-		}
 	}
 	return s.batchJSON(batchIndex{
 		Files: files, Analyzers: state.analyzers, OnDemand: true, FixedAnalyzer: state.options.FixedAnalyzer,
@@ -384,24 +380,9 @@ func (s *Session) serveOnDemandDocument(writer http.ResponseWriter, request *htt
 		s.submitOnDemand(writer, request, file, name)
 		return
 	}
-	switch name {
-	case "recommend":
-		state.mu.RUnlock()
-		s.classifyPDFPageBatch(writer, request, file)
-		return
-	case "recommend-ocr":
-		state.mu.RUnlock()
-		s.submitRecommendationOCR(writer, request, file)
-		return
-	}
 	document := file.result
 	if document == nil {
-		recommendation := state.pendingRecommendation(file)
 		state.mu.RUnlock()
-		if recommendation != nil && recommendation.Format == "pdf" && name == file.source.sourcePath {
-			file.source.serveResource(writer, request, name)
-			return
-		}
 		http.NotFound(writer, request)
 		return
 	}
@@ -475,15 +456,9 @@ func (s *Session) submitOnDemand(writer http.ResponseWriter, request *http.Reque
 				return
 			}
 			resume = file.resume
-		} else {
-			if file.entry.Status != "pending" && file.entry.Status != "failed" {
-				http.Error(writer, "This file is not available for a new analysis.", http.StatusConflict)
-				return
-			}
-			if file.ocrRecommendation != nil && file.ocrRecommendation.Status == "reading" {
-				http.Error(writer, "Wait for the recommendation scan to finish before analyzing.", http.StatusConflict)
-				return
-			}
+		} else if file.entry.Status != "pending" && file.entry.Status != "failed" {
+			http.Error(writer, "This file is not available for a new analysis.", http.StatusConflict)
+			return
 		}
 		if (file.entry.Status == "failed" || action == "check-analysis") &&
 			(attempt == nil || attempt.Token == "" || request.Header.Get("If-Match") != strconv.Quote(attempt.Token)) {
@@ -527,24 +502,9 @@ func (s *Session) runOnDemandJob(ctx context.Context, job onDemandJob) {
 	}}
 	err := state.options.Analyze(ctx, output, job.analyzer, job.resume)
 	failure, _ := errors.AsType[*cuclient.AnalysisFailure](err)
-	var recommended string
 	if err == nil {
-		var body json.RawMessage
-		body, err = readResult(*output.Path)
-		if err == nil {
-			result := BatchResult{Path: *output.Path, Analyzer: job.analyzer}
-			_, err = next.loadResponse(ctx, result, state.options.Definition, body)
-			if err == nil && state.options.FixedAnalyzer == "" {
-				switch source.sourceType {
-				case "application/pdf", "image/png", "image/jpeg":
-					var recommendationErr error
-					recommended, recommendationErr = recommendDocumentAnalyzer(body)
-					if recommendationErr != nil {
-						s.server.ErrorLog.Print("Could not read the saved result for an analyzer recommendation.")
-					}
-				}
-			}
-		}
+		result := BatchResult{Path: *output.Path, Analyzer: job.analyzer}
+		_, err = next.load(ctx, result, state.options.Definition)
 	}
 	state.mu.Lock()
 	old := file.result
@@ -584,15 +544,9 @@ func (s *Session) runOnDemandJob(ctx context.Context, job onDemandJob) {
 	result := &onDemandResultState{AnalyzerID: job.analyzer, Version: version}
 	if state.options.FixedAnalyzer == "" && len(state.analyzers) > 1 {
 		result.ChangeToken = rand.Text()
-		if recommended != "" && job.analyzer != "prebuilt-procurement" &&
-			job.analyzer != recommended && !strings.HasPrefix(job.analyzer, recommended+".") &&
-			slices.Contains(state.analyzers, recommended) {
-			result.RecommendedAnalyzer = recommended
-		}
 	}
 	file.result = next.session
 	file.entry.Status, file.entry.Message, file.entry.ResultState = "ready", "", result
-	state.lastID, state.lastType = job.analyzer, source.sourceType
 	state.mu.Unlock()
 	if old != nil {
 		s.removeOnDemandResult(old.storedResult.path)

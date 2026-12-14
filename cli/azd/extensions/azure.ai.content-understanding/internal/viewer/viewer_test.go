@@ -181,6 +181,7 @@ func TestFileAnalysisRejectsRepeatedSubmissionsAndSuggestsOnlyForMatchingFormats
 		t.Helper()
 		response, body := viewerRequest(t, client, http.MethodGet, address+"session.json", nil)
 		require.Equal(t, http.StatusOK, response.StatusCode)
+		assert.NotContains(t, string(body), `"suggestedAnalyzer":`)
 		var index struct{ Files []batchEntry }
 		require.NoError(t, json.Unmarshal(body, &index))
 		require.Len(t, index.Files, len(inputs))
@@ -201,7 +202,7 @@ func TestFileAnalysisRejectsRepeatedSubmissionsAndSuggestsOnlyForMatchingFormats
 	files := loadFiles()
 	require.Equal(t, "reused", files[0].Status)
 	require.Equal(t, "pending", files[1].Status)
-	require.Empty(t, files[2].SuggestedAnalyzer)
+	require.Equal(t, "pending", files[2].Status)
 	response, _ := viewerRequest(t, client, http.MethodGet, address+"documents/2/session.json", nil)
 	assert.Equal(t, http.StatusNotFound, response.StatusCode)
 	assert.Empty(t, started, "viewing pending files does not schedule analysis")
@@ -225,8 +226,8 @@ func TestFileAnalysisRejectsRepeatedSubmissionsAndSuggestsOnlyForMatchingFormats
 	}
 	files = loadFiles()
 	assert.Equal(t, "ready", files[1].Status)
-	assert.Equal(t, "custom", files[2].SuggestedAnalyzer)
-	assert.Empty(t, files[3].SuggestedAnalyzer)
+	assert.Equal(t, "pending", files[2].Status)
+	assert.Equal(t, "pending", files[3].Status)
 	post("2", "custom", "", http.StatusConflict)
 	require.NoError(t, os.WriteFile(*plan.Outputs[2].Path, []byte(saved), 0o600))
 	post("3", "custom", "", http.StatusConflict)

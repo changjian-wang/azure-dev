@@ -59,8 +59,9 @@ The batch index advertises its shared `themeUrl` in `session.json`. The Files
 footer reads and writes the same user preference as the single-document
 theme control, regardless of the active file.
 
-For interactive sessions, the batch index also advertises ready `analyzers`,
-`pending` and `analyzing` file states, and any per-file `suggestedAnalyzer`.
+For interactive sessions, the batch index also advertises ready `analyzers`
+and `pending` and `analyzing` file states. Each pending file starts without an
+analyzer selection.
 `POST documents/<id>/analyze` accepts a listed analyzer ID as a JSON string
 only while the file is pending. The CLI rechecks the source and planned
 output, reserves the file before dispatch, and uses its own context for the
@@ -81,27 +82,13 @@ in `If-Match`. An uncertain outcome instead uses `status: "unconfirmed"`.
 When an accepted operation can still be checked, `POST .../check-analysis`
 uses the recorded analyzer ID and attempt token and resumes polling only that
 operation. The token is consumed on acceptance and is never an Azure identifier.
-For eligible pending or failed files, the index advertises `recommendation`. The browser
-can read a staged PDF from the loopback source route and check its page count and
-text layers with PDF.js. `POST documents/<id>/recommend` accepts at most 20
-page texts and 64 KiB of text per batch, and returns a page type in input order
-(an empty string means unknown). The browser discards each text batch after
-checking it and uses the combined evidence to suggest a ready analyzer.
-An individually oversized page is treated as unknown, not as evidence for a
-specialized analyzer. These local checks never submit to Azure.
-For a supported scan or image, `POST documents/<id>/recommend-ocr` reserves a
-single explicit `prebuilt-read` job, with PDF analysis limited to page 1. Its
-status and optional recommendation are kept in the index while the file remains
-pending; it never creates an analysis result or writes the file. The browser
-does not offer OCR for multi-page PDFs. With a fixed analyzer these routes are
-unavailable.
+Pending and failed files have no source route until a result is available.
+The host neither infers analyzer choices nor sends files for recommendation OCR.
 
 `resultState` records the displayed analyzer and version. If a different
 analyzer is available, `POST documents/<id>/reanalyze` accepts its ID with
 the quoted `resultState.changeToken` in `If-Match`. The token is consumed at
 acceptance, and the displayed version changes only after successful replacement.
-An optional `resultState.recommendedAnalyzer` identifies an available alternative
-inferred locally from the displayed result's OCR or Markdown, without another service request.
 
 The bundled renderer also aligns unlabeled PDF Fields with the label palette and
 compact value/preview style, using field/array blues plus independent confidence

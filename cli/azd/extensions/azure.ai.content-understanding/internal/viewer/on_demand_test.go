@@ -7,11 +7,14 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"fmt"
+	"errors"
 	"io"
 	"mime"
 	"mime/multipart"
 	"net/http"
+	"os"
+	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -20,59 +23,58 @@ import (
 
 	"azure.ai.content-understanding/internal/analysis"
 	"azure.ai.content-understanding/internal/cuclient"
+	"azure.ai.content-understanding/internal/extensionidentity"
+	"azure.ai.content-understanding/internal/exterrors"
 	"azure.ai.content-understanding/internal/localio"
 	"azure.ai.content-understanding/internal/testutil"
 
+	"github.com/azure/azure-dev/cli/azd/pkg/azdext"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
-func TestRecommendDocumentAnalyzerRequiresClearSinglePageEvidence(t *testing.T) {
-	const receipt = `{"kind":"document","pages":[{"lines":[{"content":"Sales Associate: Casey"},` +
-		`{"content":"2 Notebook"},{"content":"$4.00"},{"content":"Sub-Total"},{"content":"$4.00"},` +
-		`{"content":"Tax $0.40"},{"content":"Total $4.40"}]}]}`
-	const invoice = `{"kind":"document","startPageNumber":1,"endPageNumber":1,` +
-		`"markdown":"# Invoice\nInvoice no.: 103\nBill to: Contoso\n<table>\n<td>Total</td><td>$21.00</td>\n</table>"}`
-	for _, sample := range []struct {
-		name, contents, want string
-	}{
-		{"receipt from OCR, without receipt title", receipt, "prebuilt-receipt"},
-		{"invoice from Markdown table", invoice, "prebuilt-invoice"},
-		{"mixed content", invoice + "," + receipt, ""},
-		{"multipage even with a clear first page",
-			strings.Replace(invoice, `"endPageNumber":1`, `"endPageNumber":2`, 1), ""},
-		{"ambiguous headings", strings.Replace(invoice, "# Invoice", `# Invoice\n# Receipt`, 1), ""},
-		{"fields from the previous analyzer alone", `{"kind":"document","endPageNumber":1,` +
-			`"fields":{"MerchantName":{"type":"string","valueString":"Example"},` +
-			`"TotalAmount":{"type":"number","valueNumber":4}}}`, ""},
-	} {
-		t.Run(sample.name, func(t *testing.T) {
-			body := json.RawMessage(fmt.Sprintf(`{"status":"Succeeded","result":{"contents":[%s]}}`, sample.contents))
-			got, err := recommendDocumentAnalyzer(body)
-			require.NoError(t, err)
-			assert.Equal(t, sample.want, got)
-		})
+func TestOnDemandTemporaryDirectoryRecovery(t *testing.T) {
+	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
+		t.Skip("TMPDIR controls the temporary directory on macOS and Linux")
 	}
-}
+	root := testutil.TempDir(t)
+	private := filepath.Join(root, "private temp")
+	alias := filepath.Join(root, "alias")
+	require.NoError(t, os.Mkdir(private, 0o700))
+	require.NoError(t, os.Symlink(private, alias))
 
-func TestClassifyPDFPageText(t *testing.T) {
-	const invoice = "Invoice\nBill to: Contoso\nTotal $21.00"
-	const receipt = "Receipt\nQty\nSub-Total $4.00\nTax $0.40\nTotal $4.40"
-	const statement = "Statement period\nOpening balance\nClosing balance"
-	for _, sample := range []struct {
-		name, text, want string
-	}{
-		{"invoice", invoice, "invoice"},
-		{"receipt", receipt, "receipt"},
-		{"statement without a heading", statement, "bank statement"},
-		{"equivalent statement heading", "Statement of Account", "bank statement"},
-		{"only partial evidence", "Closing balance", ""},
-		{"no text", "", ""},
+	for _, tt := range []struct{ name, dir, message string }{
+		{"missing parent", filepath.Join(root, "missing"), "CU Viewer could not create session storage."},
+		{"symlinked parent", alias, "CU Viewer requires a private temporary directory."},
 	} {
-		t.Run(sample.name, func(t *testing.T) {
-			assert.Equal(t, sample.want, classifyPDFPageText(sample.text))
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv("TMPDIR", tt.dir)
+			session, err := prepareOnDemand(t.Context(), io.Discard, testAssets(), nil, "")
+			if session != nil {
+				t.Cleanup(func() { require.NoError(t, session.Close()) })
+			}
+			require.Nil(t, session)
+			detail, ok := errors.AsType[*azdext.LocalError](exterrors.FromError(err))
+			require.True(t, ok)
+			assert.Equal(t, exterrors.CodeViewerSourceInvalid, detail.Code)
+			assert.Equal(t, tt.message, detail.Message)
+			_, command, found := strings.Cut(detail.Suggestion, "\n\n")
+			require.True(t, found, "the recovery command should be separate from the explanation")
+			assert.Equal(t, "  (cu_tmp=$(cd -P && pwd -P) && TMPDIR=$cu_tmp "+extensionidentity.Command+" view)", command)
+			assert.NotContains(t, detail.Suggestion, root)
 		})
 	}
+	parent, err := os.Open(private) // #nosec G304 -- Opens only the test-owned directory.
+	require.NoError(t, err)
+	_, readErr := parent.Readdirnames(1)
+	require.NoError(t, parent.Close())
+	require.ErrorIs(t, readErr, io.EOF)
+
+	t.Setenv("TMPDIR", private)
+	session, err := prepareOnDemand(t.Context(), io.Discard, testAssets(), nil, "")
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, session.Close()) })
+	assert.Equal(t, private, filepath.Dir(session.onDemand.directory))
 }
 
 func TestOnDemandStagesDeduplicatesAndDownloadsOnlyExplicitlyAnalyzedFiles(t *testing.T) {
@@ -84,12 +86,11 @@ func TestOnDemandStagesDeduplicatesAndDownloadsOnlyExplicitlyAnalyzedFiles(t *te
 	t.Cleanup(func() { require.NoError(t, s.Close()) })
 	opened, finished := make(chan string, 1), make(chan error, 1)
 	processing, complete := make(chan string, 2), make(chan struct{}, 1)
-	reading, completeOCR := make(chan bool, 1), make(chan struct{}, 1)
 	const receiptBody = `{"contents":[{"kind":"document","endPageNumber":1,` +
 		`"markdown":"Sales Associate: Casey\n2 Notebook\n$4.00\nSub-Total $4.00\nTax $0.40\nTotal $4.40"}]}`
 	const originalResponse = `{"status":"Succeeded","result":` + receiptBody + `,"future":9007199254740993}`
 	const revisedResponse = `{"status":"Succeeded","result":` + receiptBody + `,"future":9007199254740997}`
-	var listed, ocrCalls, checks atomic.Int32
+	var listed, checks atomic.Int32
 	s.open = func(_ context.Context, address string, _ io.Writer) error {
 		opened <- address
 		return nil
@@ -103,16 +104,6 @@ func TestOnDemandStagesDeduplicatesAndDownloadsOnlyExplicitlyAnalyzedFiles(t *te
 					"prebuilt-layout", "prebuilt-receipt", "prebuilt-invoice", "prebuilt-read",
 					"broken-analyzer", "poll-unavailable",
 				}, nil
-			},
-			ReadForRecommendation: func(ctx context.Context, _ analysis.Input, firstPageOnly bool) (json.RawMessage, error) {
-				ocrCalls.Add(1)
-				reading <- firstPageOnly
-				select {
-				case <-completeOCR:
-					return json.RawMessage(originalResponse), nil
-				case <-ctx.Done():
-					return nil, ctx.Err()
-				}
 			},
 			Analyze: func(ctx context.Context, output analysis.Output, id string, resume cuclient.ResumeAnalysis) error {
 				if resume != nil {
@@ -165,6 +156,9 @@ func TestOnDemandStagesDeduplicatesAndDownloadsOnlyExplicitlyAnalyzedFiles(t *te
 		t.Helper()
 		res, body := viewerRequest(t, client, http.MethodGet, address+"session.json", nil)
 		require.Equal(t, http.StatusOK, res.StatusCode)
+		for _, field := range []string{"recommendation", "suggestedAnalyzer", "recommendedAnalyzer"} {
+			assert.NotContains(t, string(body), strconv.Quote(field)+":")
+		}
 		var index batchIndex
 		require.NoError(t, json.Unmarshal(body, &index))
 		require.True(t, index.OnDemand)
@@ -219,55 +213,11 @@ func TestOnDemandStagesDeduplicatesAndDownloadsOnlyExplicitlyAnalyzedFiles(t *te
 	}
 	assert.EqualValues(t, 1, listed.Load())
 
-	rec := loadFiles().Files[0].Recommendation
-	require.NotNil(t, rec)
-	assert.Equal(t, "pdf", rec.Format)
-	assert.True(t, rec.CanOCR)
-	res, sourceBody := viewerRequest(t, client, http.MethodGet, address+"documents/1/source/report.pdf",
-		map[string]string{"Range": "bytes=0-4"})
-	assert.Equal(t, http.StatusPartialContent, res.StatusCode)
-	assert.Equal(t, "%PDF-", string(sourceBody))
-	const invoicePage = `"Invoice\nBill to: Contoso\nTotal $21.00"`
-	const statementPage = `"Statement period\nOpening balance\nClosing balance"`
-	recommend := func(body string, code int) string {
-		return send("documents/1/recommend", "application/json", strings.NewReader(body), nil, code)
-	}
-	reply := recommend("["+invoicePage+"]", http.StatusOK)
-	assert.JSONEq(t, `["invoice"]`, reply)
-	reply = recommend("["+invoicePage+","+statementPage+"]", http.StatusOK)
-	assert.JSONEq(t, `["invoice","bank statement"]`, reply)
-	recommend("["+invoicePage+",null]", http.StatusBadRequest)
-	recommend(`["`+strings.Repeat("x", maxRecommendationText+1)+`"]`, http.StatusRequestEntityTooLarge)
-	batch := "[" + strings.Repeat(`"",`, maxRecommendationBatchPages-1) + `""]`
-	reply = recommend(batch, http.StatusOK)
-	assert.JSONEq(t, batch, reply)
-	recommend("["+strings.Repeat(`"",`, maxRecommendationBatchPages)+`""]`, http.StatusRequestEntityTooLarge)
-	assert.Zero(t, ocrCalls.Load(), "checking the local PDF text must not call Azure OCR")
-	assert.Empty(t, processing)
-
-	send("documents/2/recommend-ocr", "", nil, map[string]string{"Origin": "https://unrelated.example"},
-		http.StatusForbidden)
-	assert.Zero(t, ocrCalls.Load())
-	send("documents/2/recommend-ocr", "", nil, nil, http.StatusAccepted)
-	select {
-	case firstPageOnly := <-reading:
-		assert.True(t, firstPageOnly, "PDF recommendation OCR must be capped at page 1")
-	case <-ctx.Done():
-		t.Fatal("The requested recommendation OCR did not start")
-	}
-	send("documents/2/recommend-ocr", "", nil, nil, http.StatusConflict)
-	send("documents/2/analyze", "application/json", strings.NewReader(`"prebuilt-layout"`), nil, http.StatusConflict)
-	completeOCR <- struct{}{}
-	require.Eventually(t, func() bool {
-		ocr := loadFiles().Files[1].Recommendation.OCR
-		return ocr != nil && ocr.Status == "done" && ocr.AnalyzerID == "prebuilt-receipt"
-	}, time.Second, 10*time.Millisecond)
-	send("documents/2/recommend-ocr", "", nil, nil, http.StatusConflict)
-	assert.EqualValues(t, 1, ocrCalls.Load())
-	assert.Equal(t, "pending", loadFiles().Files[1].Status)
-	assert.Empty(t, processing, "OCR must not submit field extraction")
-	res, _ = viewerRequest(t, client, http.MethodGet, address+"documents/2/result.json", nil)
+	res, _ = viewerRequest(t, client, http.MethodGet, address+"documents/1/source/report.pdf", nil)
 	assert.Equal(t, http.StatusNotFound, res.StatusCode)
+	send("documents/1/recommend", "application/json", strings.NewReader(`["Invoice"]`), nil, http.StatusNotFound)
+	send("documents/2/recommend-ocr", "", nil, nil, http.StatusNotFound)
+	assert.Empty(t, processing, "opening or staging a file must not start analysis")
 
 	send("documents/1/analyze", "application/json", strings.NewReader(`"unknown"`), nil, http.StatusBadRequest)
 	send("documents/1/analyze", "application/json", strings.NewReader(`"prebuilt-layout"`), nil, http.StatusAccepted)
@@ -281,7 +231,11 @@ func TestOnDemandStagesDeduplicatesAndDownloadsOnlyExplicitlyAnalyzedFiles(t *te
 	assert.Equal(t, "analyzing", loadFiles().Files[0].Status)
 	complete <- struct{}{}
 	require.Eventually(t, func() bool { return loadFiles().Files[0].Status == "ready" }, time.Second, 10*time.Millisecond)
-	assert.Equal(t, "prebuilt-layout", loadFiles().Files[1].SuggestedAnalyzer)
+	assert.Equal(t, "pending", loadFiles().Files[1].Status)
+	res, sourceBody := viewerRequest(t, client, http.MethodGet, address+"documents/1/source/report.pdf",
+		map[string]string{"Range": "bytes=0-4"})
+	assert.Equal(t, http.StatusPartialContent, res.StatusCode)
+	assert.Equal(t, "%PDF-", string(sourceBody))
 	send("documents/1/analyze", "application/json", strings.NewReader(`"prebuilt-layout"`), nil, http.StatusConflict)
 	res, body := viewerRequest(t, client, http.MethodGet, address+"documents/1/result.json", nil)
 	require.Equal(t, http.StatusOK, res.StatusCode)
@@ -306,7 +260,6 @@ func TestOnDemandStagesDeduplicatesAndDownloadsOnlyExplicitlyAnalyzedFiles(t *te
 	require.NotNil(t, original)
 	require.NotEmpty(t, original.ChangeToken)
 	assert.Equal(t, "prebuilt-layout", original.AnalyzerID)
-	assert.Equal(t, "prebuilt-receipt", original.RecommendedAnalyzer)
 	reanalyze("prebuilt-layout", original.ChangeToken, http.StatusBadRequest)
 	reanalyze("prebuilt-receipt", "", http.StatusPreconditionFailed)
 	reanalyze("prebuilt-receipt", original.ChangeToken, http.StatusAccepted)
@@ -322,7 +275,6 @@ func TestOnDemandStagesDeduplicatesAndDownloadsOnlyExplicitlyAnalyzedFiles(t *te
 	}, time.Second, 10*time.Millisecond)
 	corrected := loadFiles().Files[0].ResultState
 	assert.Equal(t, "prebuilt-receipt", corrected.AnalyzerID)
-	assert.Empty(t, corrected.RecommendedAnalyzer, "the current analyzer should not be recommended again")
 	download(revisedResponse)
 
 	reanalyze("broken-analyzer", corrected.ChangeToken, http.StatusAccepted)
@@ -383,7 +335,6 @@ func TestOnDemandStagesDeduplicatesAndDownloadsOnlyExplicitlyAnalyzedFiles(t *te
 	start("2", "analyze", "prebuilt-receipt", newToken, http.StatusAccepted)
 	finishAttempt("prebuilt-receipt")
 	require.Eventually(t, func() bool { return loadFiles().Files[1].Status == "ready" }, time.Second, 10*time.Millisecond)
-	assert.EqualValues(t, 1, ocrCalls.Load(), "retrying does not rerun cached OCR")
 
 	upload("uncertain.pdf", "%PDF-1.7\nuncertain", "", http.StatusCreated)
 	start("3", "analyze", "poll-unavailable", "", http.StatusAccepted)

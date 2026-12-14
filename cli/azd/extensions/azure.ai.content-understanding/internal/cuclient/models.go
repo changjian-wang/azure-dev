@@ -104,11 +104,10 @@ type Input struct {
 }
 
 type AnalyzeRequest struct {
-	AnalyzerID    string
-	Input         Input
-	Mode          AnalysisMode
-	Reuse         bool
-	FirstPageOnly bool
+	AnalyzerID string
+	Input      Input
+	Mode       AnalysisMode
+	Reuse      bool
 }
 
 type Content struct {
@@ -207,9 +206,6 @@ func (r AnalyzeRequest) Validate() error {
 	}
 	if (r.Input.URL == "") == (r.Input.Body == nil) {
 		return validationError("invalid_analysis_input", "Specify exactly one input URL or binary reader.")
-	}
-	if r.FirstPageOnly && (r.Input.Body == nil || r.Mode != AnalysisModeAsync) {
-		return validationError("invalid_analysis_range", "First-page analysis requires asynchronous binary input.")
 	}
 	if r.Input.URL != "" {
 		parsed, err := url.Parse(r.Input.URL)

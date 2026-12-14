@@ -220,26 +220,6 @@ func TestAnalysisSubmissionWireMatrix(t *testing.T) {
 	}
 }
 
-func TestAnalyzeFirstPageOnlyUsesOneAsyncReadSubmission(t *testing.T) {
-	request, submit, _ := analysisSubmission(AnalysisModeAsync, true)
-	request.AnalyzerID = "prebuilt-read"
-	request.FirstPageOnly = true
-	submit.path = "/analyzers/prebuilt-read:analyzeBinary"
-	submit.query.Set("range", "1")
-	client := newWireClient(t, DefaultAPIVersion, submit, wireStep{
-		method: http.MethodGet, path: "/analyzerResults/op1",
-		response: `{"id":"op1","status":"Succeeded","result":{"contents":[]},"usage":{"documentPagesBasic":1}}`,
-	})
-	response, err := client.Analyze(t.Context(), request)
-	require.NoError(t, err)
-	require.NotNil(t, response.Usage)
-	assert.Equal(t, new(int64(1)), response.Usage.DocumentPagesBasic)
-
-	request.Mode = AnalysisModeInline
-	_, err = newWireClient(t, PreviewAPIVersion).Analyze(t.Context(), request)
-	require.ErrorContains(t, err, "requires asynchronous binary input")
-}
-
 func TestAnalysisContentType(t *testing.T) {
 	for _, binary := range []bool{false, true} {
 		t.Run(fmt.Sprintf("binary_%t", binary), func(t *testing.T) {
