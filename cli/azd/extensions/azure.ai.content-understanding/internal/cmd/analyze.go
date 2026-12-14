@@ -42,6 +42,7 @@ type analyzeOptions struct {
 	yes          bool
 	pretty       bool
 	view         bool
+	noBrowser    bool
 	viewShortcut bool
 	timing       bool
 }
@@ -71,6 +72,7 @@ func newAnalyzeCommand(
 			"In a terminal without --analyzer or --no-prompt, choose an analyzer and start each pending file in Viewer. " +
 			"Without inputs, --view opens an empty Viewer where you can add files and download their JSON results. " +
 			"Formats without a preview still show analysis results. For PDFs, an adjacent <PDF>.labels.json is loaded automatically. " +
+			"Use --no-browser with --view to print the ready Viewer URL to stderr without opening the default browser. " +
 			"The local viewer runs until Ctrl+C.\n" +
 			"When an existing result is skipped, --view opens the saved JSON at the planned output path " +
 			"without reanalyzing.\n" +
@@ -150,6 +152,8 @@ func newAnalyzeCommand(
 		minPollingMS, maxPollingMS, cuclient.DefaultPollInterval.Milliseconds()))
 	flags.BoolVar(&options.view, "view", viewShortcut,
 		"View results for local files, or add files in the Viewer when no inputs are given")
+	flags.BoolVar(&options.noBrowser, "no-browser", false,
+		"Print the ready Viewer URL without opening the default browser (requires Viewer)")
 	return azdext.RegisterFlagOptions(cmd, azdext.FlagOptions{
 		Name: "output", AllowedValues: []string{"default", "markdown", "json"},
 		Default: outputDefault,
@@ -192,6 +196,10 @@ func runAnalyzeCommand(
 		return commandError(exterrors.CodeConflictingArguments,
 			"--view cannot be combined with --dry-run because no analysis result is produced.",
 			"Omit --view when planning, or omit --dry-run to analyze and view.")
+	}
+	if !options.view && (options.noBrowser || cmd.Flags().Changed("no-browser")) {
+		return commandError(exterrors.CodeConflictingArguments,
+			"--no-browser requires --view.", "Add --view to start Viewer, or omit --no-browser.")
 	}
 	if options.inline && options.reuse {
 		return commandError(exterrors.CodeConflictingArguments,
@@ -267,7 +275,7 @@ func runAnalyzeCommand(
 		if !batch && plan.Outputs[0].Skipped {
 			return viewSkippedAnalysis(cmd, extCtx, open, plan, options, openViewer)
 		}
-		view, err = openViewer(ctx, inputs, cmd.ErrOrStderr())
+		view, err = openViewer(ctx, inputs, cmd.ErrOrStderr(), options.noBrowser)
 		if err != nil {
 			return err
 		}

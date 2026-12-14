@@ -37,16 +37,26 @@ type analyzeViewer interface {
 	Close() error
 }
 
-type viewerFactory func(context.Context, []analysis.Input, io.Writer) (analyzeViewer, error)
+type viewerFactory func(context.Context, []analysis.Input, io.Writer, bool) (analyzeViewer, error)
 
-func prepareViewer(ctx context.Context, inputs []analysis.Input, output io.Writer) (analyzeViewer, error) {
-	if len(inputs) == 0 {
-		return viewer.PrepareOnDemand(ctx, output)
+func prepareViewer(ctx context.Context, inputs []analysis.Input, output io.Writer, noBrowser bool) (analyzeViewer, error) {
+	var session *viewer.Session
+	var err error
+	switch len(inputs) {
+	case 0:
+		session, err = viewer.PrepareOnDemand(ctx, output)
+	case 1:
+		session, err = viewer.Prepare(ctx, inputs[0], output)
+	default:
+		session, err = viewer.PrepareBatch(ctx, inputs, output)
 	}
-	if len(inputs) == 1 {
-		return viewer.Prepare(ctx, inputs[0], output)
+	if err != nil {
+		return nil, err
 	}
-	return viewer.PrepareBatch(ctx, inputs, output)
+	if noBrowser {
+		session.SkipBrowserLaunch()
+	}
+	return session, nil
 }
 
 func readyViewerAnalyzers(ctx context.Context, client cuclient.Client) ([]string, error) {
@@ -201,6 +211,7 @@ func newViewCommand(
 		"At most one CLI file is supported; --source, --url, --pattern, and --recursive cannot be used.\n" +
 		"--dry-run, --pretty, and --output-dir also cannot be used.\n" +
 		"A skipped result must be complete successful JSON; if no result exists, analysis may incur charges.\n" +
+		"Use --no-browser to print the ready Viewer URL to stderr without opening the default browser.\n" +
 		"The local viewer runs until Ctrl+C."
 	cmd.Example = `  azd ai cu view
     Open an empty Viewer and add local files from the browser.
@@ -313,7 +324,7 @@ func viewSkippedAnalysis(
 			return fmt.Errorf("write reused result status: %w", err)
 		}
 	}
-	session, err := openViewer(ctx, []analysis.Input{output.Input}, cmd.ErrOrStderr())
+	session, err := openViewer(ctx, []analysis.Input{output.Input}, cmd.ErrOrStderr(), options.noBrowser)
 	if err != nil {
 		return err
 	}

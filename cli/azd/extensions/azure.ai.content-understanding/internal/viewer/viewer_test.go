@@ -269,6 +269,44 @@ func testSession(t *testing.T, output io.Writer) *Session {
 	return session
 }
 
+type viewerStatusChannel chan string
+
+func (status viewerStatusChannel) Write(body []byte) (int, error) {
+	status <- string(body)
+	return len(body), nil
+}
+
+func TestViewerHandoffPublishesReadyURLWithoutOpeningBrowser(t *testing.T) {
+	status := make(viewerStatusChannel, 2)
+	session := testSession(t, status)
+	session.SkipBrowserLaunch()
+	session.open = func(context.Context, string, io.Writer) error {
+		return errors.New("unexpected system browser launch")
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- session.Show(ctx, json.RawMessage(viewerResponse), nil) }()
+	select {
+	case line := <-status:
+		assert.Equal(t, "CU Viewer: "+session.address+"\nPress Ctrl+C to stop the local viewer.\n", line)
+	case err := <-done:
+		t.Fatalf("Viewer stopped before publishing its URL: %v", err)
+	case <-ctx.Done():
+		t.Fatal("Viewer did not publish its URL")
+	}
+	client := &http.Client{Timeout: 3 * time.Second}
+	response, _ := viewerRequest(t, client, http.MethodGet, session.address, nil)
+	require.Equal(t, http.StatusOK, response.StatusCode)
+	response, body := viewerRequest(t, client, http.MethodGet, session.address+"session.json", nil)
+	require.Equal(t, http.StatusOK, response.StatusCode)
+	assert.Contains(t, string(body), `"result":`+viewerResponse)
+	cancel()
+	require.ErrorIs(t, <-done, context.Canceled)
+	_, err := client.Get(session.address)
+	require.Error(t, err, "cancellation releases the local listener")
+}
+
 func viewerRequest(
 	t *testing.T, client *http.Client, method, address string, headers map[string]string,
 ) (*http.Response, []byte) {

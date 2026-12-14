@@ -47,7 +47,7 @@ func runOnDemand(
 	}
 
 	output := &onDemandOutput{writer: cmd.ErrOrStderr()}
-	page, err := prepare(cmd.Context(), nil, output)
+	page, err := prepare(cmd.Context(), nil, output, options.noBrowser)
 	if err != nil {
 		return err
 	}

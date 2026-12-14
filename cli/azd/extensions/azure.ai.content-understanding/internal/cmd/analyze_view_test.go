@@ -42,6 +42,7 @@ type fakeAnalyzeViewer struct {
 	writer                        io.Writer
 	prepareErr, showErr, closeErr error
 	onShow                        func()
+	noBrowser                     bool
 	onFileAnalysis                func(
 		context.Context, analysis.Plan, viewer.AnalyzerCatalog, viewer.BatchAnalysisRunner,
 	) error
@@ -49,10 +50,11 @@ type fakeAnalyzeViewer struct {
 }
 
 func (v *fakeAnalyzeViewer) prepare(
-	_ context.Context, inputs []analysis.Input, writer io.Writer,
+	_ context.Context, inputs []analysis.Input, writer io.Writer, noBrowser bool,
 ) (analyzeViewer, error) {
 	v.prepares++
 	v.writer = writer
+	v.noBrowser = noBrowser
 	if len(inputs) != 0 {
 		v.input = inputs[0]
 	}
@@ -224,11 +226,16 @@ func TestViewShortcutExistingResultPolicy(t *testing.T) {
 		flags        []string
 		customOutput bool
 		invalidSaved bool
+		noBrowser    bool
 		calls        int32
 		wantErr      string
 	}{
 		{name: "default skip overrides environment"},
 		{name: "explicit skip", flags: []string{"--on-existing", "skip"}},
+		{
+			name: "saved result handoff", flags: []string{"--on-existing", "skip", "--no-browser", "--no-prompt"},
+			noBrowser: true,
+		},
 		{name: "custom output skips", customOutput: true},
 		{name: "explicit error", flags: []string{"--on-existing", "error"}, wantErr: "already exists"},
 		{name: "explicit reanalysis", flags: []string{"--on-existing", "reanalyze"}, calls: 1},
@@ -264,6 +271,7 @@ func TestViewShortcutExistingResultPolicy(t *testing.T) {
 				assert.Contains(t, stderr, "Viewer status.")
 				assert.Equal(t, 1, view.shows)
 				assert.Equal(t, 1, view.closes)
+				assert.Equal(t, test.noBrowser, view.noBrowser)
 				if test.calls == 0 {
 					assert.Contains(t, stdout, `"status": "skipped"`)
 					assert.Equal(t, saved, string(view.response))
@@ -339,12 +347,16 @@ func TestViewShortcutRejectsUnsupportedOptionsBeforeService(t *testing.T) {
 
 func TestViewCommandsOpenEmptyWithoutConnecting(t *testing.T) {
 	for _, sample := range []struct {
-		name  string
-		flags []string
-		fixed string
+		name      string
+		flags     []string
+		fixed     string
+		noBrowser bool
 	}{
 		{name: "view"},
-		{name: "analyze", flags: []string{"--view", "--analyzer", "prebuilt-layout"}, fixed: "prebuilt-layout"},
+		{
+			name: "analyze", flags: []string{"--view", "--no-browser", "--analyzer", "prebuilt-layout"},
+			fixed: "prebuilt-layout", noBrowser: true,
+		},
 	} {
 		t.Run(sample.name, func(t *testing.T) {
 			f := newAnalyzeFixture(t)
@@ -361,6 +373,22 @@ func TestViewCommandsOpenEmptyWithoutConnecting(t *testing.T) {
 			assert.Zero(t, f.client.calls.Load())
 			assert.Equal(t, 1, view.prepares)
 			assert.Equal(t, 1, view.closes)
+			assert.Equal(t, sample.noBrowser, view.noBrowser)
+		})
+	}
+}
+
+func TestAnalyzeNoBrowserRequiresView(t *testing.T) {
+	for _, flag := range []string{"--no-browser", "--no-browser=false"} {
+		t.Run(flag, func(t *testing.T) {
+			f := newAnalyzeFixture(t)
+			view := &fakeAnalyzeViewer{}
+			stdout, stderr, err := f.executeWithViewer(t.Context(), view.prepare, "unused.pdf", flag)
+			require.ErrorContains(t, err, "--no-browser requires --view.")
+			assert.Empty(t, stdout)
+			assert.Empty(t, stderr)
+			assert.Zero(t, f.opens)
+			assert.Zero(t, view.prepares)
 		})
 	}
 }

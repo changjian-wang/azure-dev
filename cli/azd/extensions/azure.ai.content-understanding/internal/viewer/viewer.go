@@ -60,6 +60,7 @@ type Session struct {
 	address             string
 	output              io.Writer
 	open                browserOpener
+	skipBrowser         bool
 	closeOnce           sync.Once
 	closeErr            error
 }
@@ -264,6 +265,11 @@ func (s *Session) servePage(ctx context.Context, warnings []string) error {
 	return s.servePageWithWork(ctx, warnings, nil)
 }
 
+// SkipBrowserLaunch lets a host open the ready Viewer URL instead of the system browser.
+func (s *Session) SkipBrowserLaunch() {
+	s.skipBrowser = true
+}
+
 func (s *Session) servePageWithWork(
 	ctx context.Context, warnings []string, run func(context.Context) error,
 ) (resultErr error) {
@@ -300,13 +306,15 @@ func (s *Session) servePageWithWork(
 		return localError(exterrors.CodeViewerServeFailed,
 			"The CU Viewer local service is not responding.", "Allow loopback networking and retry.")
 	}
-	if err := s.open(ctx, s.address, s.output); err != nil {
-		if ctx.Err() != nil {
-			return ctx.Err()
+	if !s.skipBrowser {
+		if err := s.open(ctx, s.address, s.output); err != nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			return localError(exterrors.CodeViewerBrowserFailed,
+				"The default browser could not be opened. Local source and saved data were retained.",
+				"Configure a default browser and retry the command.")
 		}
-		return localError(exterrors.CodeViewerBrowserFailed,
-			"The default browser could not be opened. Local source and saved data were retained.",
-			"Configure a default browser and retry the command.")
 	}
 	for _, warning := range warnings {
 		if _, err := fmt.Fprintln(s.output, "Warning:", warning); err != nil {

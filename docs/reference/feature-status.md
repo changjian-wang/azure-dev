@@ -84,6 +84,7 @@ Current maturity status of Azure Developer CLI features. See [Feature Stages](..
 | [Content Understanding local label comparison](../../cli/azd/extensions/azure.ai.content-understanding/docs/usage.md#compare-adjacent-labels-in-the-viewer) | Preview (unreleased extension) |
 | [Content Understanding saved result viewing](../../cli/azd/extensions/azure.ai.content-understanding/docs/usage.md#open-a-saved-analysis) (`analyze --view --on-existing skip`) | Preview (unreleased extension) |
 | [Content Understanding view shortcut](../../cli/azd/extensions/azure.ai.content-understanding/docs/usage.md#view-shortcut) (`azd ai cu-pr view`) | Preview (unreleased extension) |
+| [Content Understanding Viewer launch without opening a browser](../../cli/azd/extensions/azure.ai.content-understanding/docs/usage.md#start-viewer-without-opening-a-browser) (`--no-browser`) | Preview (unreleased extension) |
 | [Content Understanding analysis reuse](../../cli/azd/extensions/azure.ai.content-understanding/docs/usage.md#request-analysis-reuse) (`azd ai cu-pr analyze --reuse`) | Preview (unreleased extension) |
 | [Content Understanding extra request headers](../../cli/azd/extensions/azure.ai.content-understanding/docs/usage.md#send-extra-cu-request-headers) (`CU_EXTRA_HEADERS`) | Preview (unreleased extension) |
 | [Content Understanding service timing](../../cli/azd/extensions/azure.ai.content-understanding/docs/usage.md#show-cu-service-timing) (`--time`) | Preview (unreleased extension) |

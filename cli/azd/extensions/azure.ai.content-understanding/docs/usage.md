@@ -453,10 +453,11 @@ unreadable or invalid sidecar produces a warning and the analysis remains viewab
   uses muted field fills in the field table, previews, and legend. A light
   violet bar marks the selected field name without changing field fills or
   the document.
-- The bundled viewer runs on loopback until `Ctrl+C`. `--no-prompt` still opens
-  the explicitly requested viewer. `--output default`, `--output markdown`,
-  and `--output json` retain their normal Analyze behavior; Viewer diagnostics
-  are written to stderr.
+- The bundled viewer runs on loopback until `Ctrl+C`. In file-based workflows,
+  `--no-prompt` still starts an explicitly requested Viewer. Use
+  `--no-browser` to let a host open the ready URL instead of launching the
+  default browser. `--output default`, `--output markdown`, and `--output json`
+  retain their normal Analyze behavior; Viewer diagnostics are written to stderr.
 
 Updating the extension is required for installed binaries to gain sidecar
 detection.
@@ -691,6 +692,21 @@ does not exist, the command analyzes the input and may incur charges. Changing
 `--output` to Markdown does not change the default `.result.json` filename, and
 saved Markdown cannot be reopened with `skip`; choose another `--output-file`
 and use `--on-existing reanalyze` when appropriate.
+
+#### Start Viewer without opening a browser
+
+Use `view --no-browser` or `analyze --view --no-browser` when another local
+application will open the Viewer. With an existing saved result:
+
+```powershell name="Start CU Viewer for a local host"
+azd ai cu-pr view "invoice.pdf" --on-existing skip --time=false --no-prompt --no-browser
+```
+
+Confirm `invoice.pdf.result.json` already exists to avoid a new analysis.
+Once the loopback server is ready, the command writes `CU Viewer: <URL>` to
+stderr and keeps serving until `Ctrl+C`. Use the full address, including its
+session path, in the local host. The flag does not open or focus a Canvas by
+itself. Without it, Viewer continues to open the default system browser.
 
 #### Open a saved analysis
 
