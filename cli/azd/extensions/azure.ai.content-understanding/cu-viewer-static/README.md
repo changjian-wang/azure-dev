@@ -37,11 +37,12 @@ not served to the browser.
   Legend is hidden when the selected content has no Fields tab. Switching views does not hide it for content with Fields.
   Source flyouts flip above their anchor when there is not enough room below. Result previews `source` regions on hover and locates them on row click.
   Result and full-text search show the count between the arrows; the full-text arrows do not select the body.
+- Local prototype delta: `feature/yslin-cu-mcp-prototype` changes in `frontend/app/App.tsx`, `frontend/src/ContentUnderstandingResultViewer.tsx`, and `frontend/src/index.ts`. The production page accepts the validated same-session `mcpControlUrl` endpoint and consumes field/table/paragraph or Markdown highlight requests from the local MCP host. The bundled `assets/mcp-control-bridge.js` keeps per-tab cursors, retries transient polling failures, and acknowledges applied highlights.
 - Frontend package version: `0.0.0` (local preview source, not a published npm dependency).
 - Build command: `npm run build:viewer`, using Node.js 22.24.0 and the existing npm lockfile.
-- Imported on: 2026-12-14.
-- Payload: 229 plain files, including the root licenses.
-- Payload index SHA-256: `0daef13160bce531328df950d48600b96a5ed91c68c9a4c17b49806f888a792e`.
+- Imported on: 2026-12-15.
+- Payload: 230 plain files, including the root licenses.
+- Payload index SHA-256: `cecd097fd329c27f982db9f6c166d04d0357a9c55d258452749559ef0814b94d`.
 - Index format: UTF-8 entries sorted by relative POSIX path, each containing the path, NUL, lowercase file SHA-256 and LF. Only served payload files are included, not this README or Go source.
 
 This local preview includes the header-free shell, pointer-transparent temporary

@@ -497,3 +497,8 @@ func safeDiagnostic(err error) string {
 	}
 	return "Analysis failed; check the input, authentication, and service availability."
 }
+
+// SafeDiagnostic returns a redacted diagnostic suitable for user-facing reports.
+func SafeDiagnostic(err error) string {
+	return safeDiagnostic(err)
+}

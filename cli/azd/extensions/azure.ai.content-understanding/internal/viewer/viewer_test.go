@@ -20,6 +20,7 @@ import (
 	"testing"
 	"time"
 
+	viewerstatic "azure.ai.content-understanding/cu-viewer-static"
 	"azure.ai.content-understanding/internal/analysis"
 	"azure.ai.content-understanding/internal/cuclient"
 	"azure.ai.content-understanding/internal/exterrors"
@@ -30,6 +31,108 @@ import (
 )
 
 const viewerResponse = `{"status":"Succeeded","result":{"contents":[]},"future":9007199254740993}`
+
+func TestMCPViewerKeepsControlSessionScopedAndSameOrigin(t *testing.T) {
+	input := localInput(t, "invoice.pdf", []byte("%PDF-1.7\nsynthetic"))
+	session, err := prepare(t.Context(), input, io.Discard, viewerstatic.Files)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, session.Close()) })
+
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	require.NoError(t, session.PublishMCP(ctx, json.RawMessage(viewerResponse)))
+	response, body := viewerRequest(t, http.DefaultClient, http.MethodGet, session.MCPAddress(), nil)
+	require.Equal(t, http.StatusOK, response.StatusCode)
+	assert.Contains(t, string(body), `mcp-control-bridge.js`)
+	response, body = viewerRequest(t, http.DefaultClient, http.MethodGet,
+		session.MCPAddress()+"assets/mcp-control-bridge.js", nil)
+	require.Equal(t, http.StatusOK, response.StatusCode)
+	assert.Contains(t, string(body), `client_id`)
+	assert.Contains(t, string(body), `pathname += "/ack"`)
+	base, err := url.Parse(session.MCPAddress())
+	require.NoError(t, err)
+	controlURL, err := url.JoinPath(session.MCPAddress(), "mcp-control")
+	require.NoError(t, err)
+
+	highlightCtx, stopHighlight := context.WithCancel(ctx)
+	highlightDone := make(chan error, 1)
+	go func() {
+		highlightDone <- session.HighlightMCP(highlightCtx, "field", "/contents/0/fields/Amount")
+	}()
+
+	commands := make([]MCPControlCommand, 2)
+	for index, clientID := range []string{"viewer-tab-client-0001", "viewer-tab-client-0002"} {
+		requestURL, err := url.Parse(controlURL)
+		require.NoError(t, err)
+		query := requestURL.Query()
+		query.Set("client_id", clientID)
+		query.Set("after", "0")
+		requestURL.RawQuery = query.Encode()
+		request, err := http.NewRequestWithContext(ctx, http.MethodGet, requestURL.String(), nil)
+		require.NoError(t, err)
+		request.Header.Set("Origin", base.Scheme+"://"+base.Host)
+		response, err = http.DefaultClient.Do(request)
+		require.NoError(t, err)
+		require.Equal(t, http.StatusOK, response.StatusCode)
+		require.NoError(t, json.NewDecoder(response.Body).Decode(&commands[index]))
+		require.NoError(t, response.Body.Close())
+	}
+	require.Equal(t, commands[0], commands[1], "each open Viewer tab should receive the command")
+	require.Equal(t, MCPControlCommand{
+		Sequence: 1, Kind: "field", Target: "/contents/0/fields/Amount",
+	}, commands[0])
+
+	ackURL, err := url.JoinPath(controlURL, "ack")
+	require.NoError(t, err)
+	ackRequestURL, err := url.Parse(ackURL)
+	require.NoError(t, err)
+	query := ackRequestURL.Query()
+	query.Set("client_id", "viewer-tab-client-0001")
+	ackRequestURL.RawQuery = query.Encode()
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, ackRequestURL.String(),
+		strings.NewReader(`{"sequence":1}`))
+	require.NoError(t, err)
+	request.Header.Set("Origin", base.Scheme+"://"+base.Host)
+	request.Header.Set("Content-Type", "application/json")
+	response, err = http.DefaultClient.Do(request)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusNoContent, response.StatusCode)
+	require.NoError(t, response.Body.Close())
+	require.NoError(t, <-highlightDone)
+	stopHighlight()
+
+	timeoutCtx, stopTimeout := context.WithTimeout(ctx, 50*time.Millisecond)
+	defer stopTimeout()
+	require.ErrorIs(t,
+		session.HighlightMCP(timeoutCtx, "field", "/contents/0/fields/AmountDue"),
+		context.DeadlineExceeded)
+	requestURL, err := url.Parse(controlURL)
+	require.NoError(t, err)
+	query = requestURL.Query()
+	query.Set("client_id", "viewer-tab-client-0002")
+	query.Set("after", "1")
+	requestURL.RawQuery = query.Encode()
+	request, err = http.NewRequestWithContext(ctx, http.MethodGet, requestURL.String(), nil)
+	require.NoError(t, err)
+	request.Header.Set("Origin", base.Scheme+"://"+base.Host)
+	response, err = http.DefaultClient.Do(request)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, response.StatusCode)
+	var replayed MCPControlCommand
+	require.NoError(t, json.NewDecoder(response.Body).Decode(&replayed))
+	require.NoError(t, response.Body.Close())
+	require.Equal(t, MCPControlCommand{
+		Sequence: 2, Kind: "field", Target: "/contents/0/fields/AmountDue",
+	}, replayed, "a reconnecting tab should receive an unacknowledged command")
+
+	request, err = http.NewRequestWithContext(ctx, http.MethodGet, controlURL+"?client_id=viewer-tab-client-0001&after=2", nil)
+	require.NoError(t, err)
+	request.Header.Set("Origin", "https://attacker.example")
+	response, err = http.DefaultClient.Do(request)
+	require.NoError(t, err)
+	require.NoError(t, response.Body.Close())
+	require.Equal(t, http.StatusForbidden, response.StatusCode)
+}
 
 func TestBatchViewerKeepsDocumentsAndFailuresSeparate(t *testing.T) {
 	t.Setenv("AZD_CONFIG_DIR", t.TempDir())

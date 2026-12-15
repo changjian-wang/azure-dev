@@ -51,6 +51,7 @@ func newRootCommandWithViewer(
 	rootCmd.AddCommand(newDoctorCommand(extCtx, open))
 	rootCmd.AddCommand(newConfigCommand(extCtx))
 	rootCmd.AddCommand(newEnvVarCommand(extCtx))
+	rootCmd.AddCommand(newMcpCommand(extCtx, open))
 	rootCmd.AddCommand(newInfraCommand(extCtx, infraOpen))
 	rootCmd.Example = `  azd ai cu analyze invoice.pdf
     Analyze one file using the configured analyzer, or prebuilt-layout if unset.

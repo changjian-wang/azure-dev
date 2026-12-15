@@ -19,6 +19,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -54,6 +55,14 @@ type Session struct {
 	onDemand            *onDemandSession
 	catalog             *viewerCatalog
 	storedResult        *storedBatchResult
+	mcpControlMu        sync.Mutex
+	mcpHighlightMu      sync.Mutex
+	mcpControlChanged   chan struct{}
+	mcpLatestCommand    *MCPControlCommand
+	mcpControlAcked     uint64
+	mcpControlClients   map[string]time.Time
+	mcpSequence         uint64
+	mcpControlEnabled   bool
 	listener            net.Listener
 	server              *http.Server
 	prefix              string
@@ -80,6 +89,26 @@ func Prepare(ctx context.Context, input analysis.Input, output io.Writer) (*Sess
 	}
 	session.markdownPreferences = &markdownPreferencesStore{path: path}
 	return session, nil
+}
+
+// ValidateMCPSource accepts only source formats supported by the MCP prototype.
+func ValidateMCPSource(ctx context.Context, input analysis.Input) (resultErr error) {
+	file, err := input.Open()
+	if err != nil {
+		return err
+	}
+	defer func() { resultErr = errors.Join(resultErr, file.Close()) }()
+	info, err := file.Stat()
+	if err != nil {
+		return localError(exterrors.CodeViewerSourceInvalid,
+			"The selected source file could not be inspected.", "Use a readable PDF or image.")
+	}
+	contentType, err := sourceContentType(ctx, file, info.Size())
+	if err != nil || (contentType != "application/pdf" && !strings.HasPrefix(contentType, "image/")) {
+		return localError(exterrors.CodeViewerSourceInvalid,
+			"The MCP prototype supports only PDF and image files.", "Select a PDF or supported image file.")
+	}
+	return nil
 }
 
 func prepare(
@@ -193,7 +222,103 @@ type documentSession struct {
 	ShowLineBreaksURL string            `json:"showLineBreaksUrl,omitempty"`
 	ThemeURL          string            `json:"themeUrl,omitempty"`
 	SchemaURL         string            `json:"schemaUrl,omitempty"`
+	MCPControlURL     string            `json:"mcpControlUrl,omitempty"`
 	Warnings          []string          `json:"warnings,omitempty"`
+}
+
+type MCPControlCommand struct {
+	Sequence uint64 `json:"sequence"`
+	Kind     string `json:"kind"`
+	Target   string `json:"target"`
+}
+
+// PublishMCP serves a result without returning its bearer URL to the MCP client.
+func (s *Session) PublishMCP(ctx context.Context, response json.RawMessage) error {
+	data, err := s.documentData(ctx, response, nil)
+	if err != nil {
+		return err
+	}
+	data.MCPControlURL = "./mcp-control"
+	s.sessionJSON, err = json.Marshal(data)
+	if err != nil {
+		return localError(exterrors.CodeViewerResultInvalid,
+			"The CU Viewer session could not be encoded.", "Retry the analysis.")
+	}
+	s.mcpControlMu.Lock()
+	s.mcpControlChanged = make(chan struct{})
+	s.mcpControlClients = make(map[string]time.Time)
+	s.mcpControlEnabled = true
+	s.mcpControlMu.Unlock()
+	s.server.BaseContext = func(net.Listener) context.Context { return ctx }
+	go func() {
+		if err := s.server.Serve(s.listener); err != nil &&
+			!errors.Is(err, http.ErrServerClosed) && !errors.Is(err, net.ErrClosed) {
+			s.server.ErrorLog.Print("The CU Viewer local service stopped unexpectedly.")
+		}
+	}()
+	if err := s.checkReady(ctx); err != nil {
+		_ = s.Close()
+		return localError(exterrors.CodeViewerServeFailed,
+			"The CU Viewer local service is not responding.", "Allow loopback networking and retry.")
+	}
+	return nil
+}
+
+// HighlightMCP publishes a session-scoped field or Markdown highlight and waits for Viewer acknowledgement.
+func (s *Session) HighlightMCP(ctx context.Context, kind, target string) error {
+	if !s.mcpControlEnabled ||
+		(kind != "field" && kind != "markdown") || target == "" || len(target) > 2048 {
+		return errors.New("invalid or unavailable Viewer highlight target")
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	s.mcpHighlightMu.Lock()
+	defer s.mcpHighlightMu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+
+	s.mcpControlMu.Lock()
+	s.mcpSequence++
+	command := MCPControlCommand{Sequence: s.mcpSequence, Kind: kind, Target: target}
+	s.mcpLatestCommand = &command
+	s.notifyMCPControlLocked()
+	s.mcpControlMu.Unlock()
+
+	for {
+		s.mcpControlMu.Lock()
+		if s.mcpControlAcked >= command.Sequence {
+			s.mcpControlMu.Unlock()
+			return nil
+		}
+		changed := s.mcpControlChanged
+		s.mcpControlMu.Unlock()
+
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-changed:
+		}
+	}
+}
+
+func (s *Session) notifyMCPControlLocked() {
+	close(s.mcpControlChanged)
+	s.mcpControlChanged = make(chan struct{})
+}
+
+// MCPAddress returns the local Viewer address for host-side browser launching only.
+func (s *Session) MCPAddress() string {
+	return s.address
+}
+
+// OpenMCPBrowser opens the Viewer with the platform's default browser.
+func (s *Session) OpenMCPBrowser(ctx context.Context) error {
+	if s.open == nil {
+		return errors.New("Viewer browser opener is unavailable")
+	}
+	return s.open(ctx, s.address, s.output)
 }
 
 func (s *Session) documentData(
@@ -388,14 +513,135 @@ func (s *Session) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
 		s.serveAnalyzerCatalog(writer, request)
 		return
 	}
+	if name == "mcp-control" && s.mcpControlEnabled {
+		s.serveMCPControl(writer, request)
+		return
+	}
+	if name == "mcp-control/ack" && s.mcpControlEnabled {
+		s.acknowledgeMCPControl(writer, request)
+		return
+	}
 	if s.onDemand != nil && s.serveOnDemand(writer, request, name) {
 		return
 	}
+
 	if route, ok := strings.CutPrefix(name, "documents/"); ok && len(s.batch) != 0 {
 		s.serveBatchDocument(writer, request, route)
 		return
 	}
 	s.serveResource(writer, request, name)
+}
+
+func (s *Session) serveMCPControl(writer http.ResponseWriter, request *http.Request) {
+	if request.Method != http.MethodGet {
+		writer.Header().Set("Allow", http.MethodGet)
+		http.Error(writer, "Method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	clientID := request.URL.Query().Get("client_id")
+	if !validMCPControlClientID(clientID) {
+		http.Error(writer, "A valid Viewer client ID is required.", http.StatusBadRequest)
+		return
+	}
+	after, err := strconv.ParseUint(request.URL.Query().Get("after"), 10, 64)
+	if err != nil {
+		http.Error(writer, "A valid Viewer sequence is required.", http.StatusBadRequest)
+		return
+	}
+
+	s.mcpControlMu.Lock()
+	now := time.Now()
+	for id, lastSeen := range s.mcpControlClients {
+		if now.Sub(lastSeen) > 5*time.Minute {
+			delete(s.mcpControlClients, id)
+		}
+	}
+	s.mcpControlClients[clientID] = now
+	s.mcpControlMu.Unlock()
+
+	timer := time.NewTimer(20 * time.Second)
+	defer timer.Stop()
+	for {
+		s.mcpControlMu.Lock()
+		command := s.mcpLatestCommand
+		if command != nil && command.Sequence > after {
+			s.mcpControlMu.Unlock()
+			writer.Header().Set("Content-Type", "application/json; charset=utf-8")
+			if err := json.NewEncoder(writer).Encode(command); err != nil {
+				s.server.ErrorLog.Print("The Viewer control response could not be written.")
+			}
+			return
+		}
+		changed := s.mcpControlChanged
+		s.mcpControlMu.Unlock()
+		select {
+		case <-request.Context().Done():
+			return
+		case <-timer.C:
+			writer.WriteHeader(http.StatusNoContent)
+			return
+		case <-changed:
+		}
+	}
+}
+
+func (s *Session) acknowledgeMCPControl(writer http.ResponseWriter, request *http.Request) {
+	if request.Method != http.MethodPost {
+		writer.Header().Set("Allow", http.MethodPost)
+		http.Error(writer, "Method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	clientID := request.URL.Query().Get("client_id")
+	if !validMCPControlClientID(clientID) {
+		http.Error(writer, "A valid Viewer client ID is required.", http.StatusBadRequest)
+		return
+	}
+	request.Body = http.MaxBytesReader(writer, request.Body, 1024)
+	var acknowledgement struct {
+		Sequence uint64 `json:"sequence"`
+	}
+	decoder := json.NewDecoder(request.Body)
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&acknowledgement); err != nil || acknowledgement.Sequence == 0 {
+		http.Error(writer, "A valid Viewer acknowledgement is required.", http.StatusBadRequest)
+		return
+	}
+	if err := decoder.Decode(&struct{}{}); err != io.EOF {
+		http.Error(writer, "A valid Viewer acknowledgement is required.", http.StatusBadRequest)
+		return
+	}
+
+	s.mcpControlMu.Lock()
+	lastSeen, knownClient := s.mcpControlClients[clientID]
+	if !knownClient || time.Since(lastSeen) > 5*time.Minute {
+		s.mcpControlMu.Unlock()
+		http.Error(writer, "The Viewer client is not active.", http.StatusGone)
+		return
+	}
+	if s.mcpLatestCommand == nil || acknowledgement.Sequence != s.mcpLatestCommand.Sequence {
+		s.mcpControlMu.Unlock()
+		http.Error(writer, "The Viewer command is no longer current.", http.StatusConflict)
+		return
+	}
+	s.mcpControlAcked = acknowledgement.Sequence
+	s.notifyMCPControlLocked()
+	s.mcpControlMu.Unlock()
+	writer.WriteHeader(http.StatusNoContent)
+}
+
+func validMCPControlClientID(value string) bool {
+	if len(value) < 16 || len(value) > 64 {
+		return false
+	}
+	for _, char := range value {
+		if (char < 'a' || char > 'z') &&
+			(char < 'A' || char > 'Z') &&
+			(char < '0' || char > '9') &&
+			char != '-' && char != '_' {
+			return false
+		}
+	}
+	return true
 }
 
 func (s *Session) serveResource(writer http.ResponseWriter, request *http.Request, name string) {

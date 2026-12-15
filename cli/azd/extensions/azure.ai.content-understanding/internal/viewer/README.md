@@ -110,6 +110,14 @@ shutdown signal. Viewing saved results makes no Azure calls. In interactive
 mode the CLI obtains analyzer metadata as needed and submits a file only on
 explicit request.
 
+The MCP Viewer control endpoint retains the newest command and sequence rather
+than consuming a shared queue. Each browser tab has its own client ID and
+sequence cursor, so concurrent tabs receive the command independently and can
+replay it after reconnecting. The bundled control bridge retries transient
+polling failures and acknowledges a command after the Viewer has had time to
+apply it. The MCP tool waits up to 10 seconds for an acknowledgement and reports
+an error instead of treating a queued command as applied.
+
 Missing resources fail explicitly before analysis or browser startup. Failure
 after analysis preserves completed results and never triggers a second analysis.
 Source/result data and capability URLs are not part of the compiled payload.

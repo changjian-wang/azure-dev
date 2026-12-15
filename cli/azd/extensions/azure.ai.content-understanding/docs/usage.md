@@ -1284,6 +1284,85 @@ and structured result fields never contain added color escapes.
 
 ## Local development
 
+### MCP prototype (local only)
+
+The private preview extension exposes Content Understanding tools through the
+extension's stdio server. For least privilege, launch only the CU server from
+the workspace MCP configuration. Build and install this branch as described in
+[Build a private preview bundle](#build-a-private-preview-bundle), then add a
+workspace MCP server configuration such as `.vscode/mcp.json`:
+
+```json
+{
+  "servers": {
+    "azd": {
+      "type": "stdio",
+      "command": "azd",
+      "args": ["ai", "cu-pr", "mcp", "start"],
+      "cwd": "${workspaceFolder}"
+    }
+  }
+}
+```
+
+The prototype currently provides:
+
+- `analyze_document`: analyze one PDF or supported image inside the current
+  workspace. Supply a relative path and, optionally, an analyzer ID.
+- `query_result`: retrieve bounded field values, paragraphs, table cells, or
+  matching document text from that analysis.
+- `open_viewer`: return the local `viewer_url` for an analysis session again,
+  or open it in the system default browser with `open_external: true`.
+- `highlight_evidence`: navigate to returned evidence in the separate local
+  CU Viewer, without embedding the result in chat.
+
+The analyzer must already be configured or supplied. Analysis sends the chosen
+file to the configured Content Understanding resource and may incur charges;
+have the agent obtain your confirmation before invoking it. MCP client
+permission modes (including automatic approval) are controlled by the client
+and are not overridden by this extension. The confirmation wording is an
+instruction to the agent, not a server-enforced approval gate.
+
+Input paths are constrained to the current workspace, including after resolving
+symlinks, and only PDF/image content is accepted. Results and the Viewer control
+channel are held by the local MCP process; the Viewer uses loopback with an
+unpredictable session path, which is returned to the agent as `viewer_url` so
+it can open the Viewer in its built-in browser. Restarting
+the MCP process clears its analysis sessions. Set `cwd` to the project workspace
+so the file boundary matches the workspace you intend to use.
+
+`azd mcp start` is also supported as the azd MCP aggregator. It adds built-in
+azd tools and tools from every installed extension that declares the MCP
+capability, not only CU tools. Prefer the direct command above when the agent
+should receive only these CU tools; review the client's tool list and
+permission mode before approving additional servers or choosing automatic
+approval.
+
+This prototype does not yet support URLs, directories, analyzer listing or
+deletion, provisioning, or non-stdio MCP app hosting. Built-in browser
+handoff depends on the agent following the returned `viewer_url`; host-specific
+paths still need end-to-end validation.
+
+#### Open CU Viewer in the agent's built-in browser
+
+`analyze_document` and `open_viewer` return `viewer_url`, a loopback address
+with an unpredictable session path. Agents that have a built-in browser or
+browser side panel (for example, the VS Code integrated browser) should open
+that address there, never inside chat. Agents without a browser surface, such
+as terminal-based CLIs, can pass `open_external: true` to open the Viewer in the
+system default browser instead.
+
+Each Viewer tab receives `highlight_evidence` requests independently. The MCP
+tool reports success only after a Viewer acknowledges applying the requested
+evidence. If no tab acknowledges within 10 seconds, keep the Viewer open and
+retry. Polling reconnects after transient network failures, and tabs replay any
+highlight that was not acknowledged before disconnecting. Keep the MCP server
+running; restarting it clears the result, highlight state, and URL.
+
+`viewer_url` grants local, read-only access to the analysis result and source
+document for as long as the MCP server runs. It is returned only to the
+connected agent; do not paste it into shared chats, issues, or logs.
+
 ### Build a private preview bundle
 
 This branch installs as `azure.ai.content-understanding-pr` and runs as

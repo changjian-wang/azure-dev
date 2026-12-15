@@ -4,6 +4,7 @@
 
 capabilities:
     - custom-commands
+    - mcp-server
     - metadata
 description: Extension for Azure Content Understanding. (Preview)
 displayName: Azure Content Understanding (Preview)

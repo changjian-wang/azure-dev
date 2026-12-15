@@ -229,7 +229,7 @@ func TestManifestSchemaAndIdentity(t *testing.T) {
 	assert.Equal(t, "ai."+NewRootCommand().Name(), manifest["namespace"])
 	assert.Equal(t, extensionidentity.Usage, manifest["usage"])
 	assert.Equal(t, "go", manifest["language"])
-	assert.ElementsMatch(t, []any{"custom-commands", "metadata"}, manifest["capabilities"])
+	assert.ElementsMatch(t, []any{"custom-commands", "metadata", "mcp-server"}, manifest["capabilities"])
 }
 
 type failingWriter struct{}
