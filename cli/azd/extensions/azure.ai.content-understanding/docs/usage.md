@@ -1359,6 +1359,9 @@ retry. Polling reconnects after transient network failures, and tabs replay any
 highlight that was not acknowledged before disconnecting. Keep the MCP server
 running; restarting it clears the result, highlight state, and URL.
 
+In a narrow browser pane, drag the divider left to give the **Fields** and
+**Value** columns more room. The source preview can shrink to 160 px.
+
 `viewer_url` grants local, read-only access to the analysis result and source
 document for as long as the MCP server runs. It is returned only to the
 connected agent; do not paste it into shared chats, issues, or logs.

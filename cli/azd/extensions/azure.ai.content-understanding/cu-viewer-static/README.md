@@ -34,6 +34,7 @@ not served to the browser.
   Config appears after Result when the host provides analyzer definitions. Extract schema, or Get Analyzer Configuration for results without fields, reads the complete definition on demand. Config reuses the JSON tree and search toolbar and links fields across the definition, original JSON, field list, and source preview. Escape also clears highlights and notices for definitions without an extracted instance.
   Field Name whitespace in the label and comparison views previews the same source as the field name; value columns still preview their own sources.
   The result tabs and Fields table start at the divider without an extra outer gutter. Field indentation, the resize target, and bottom toolbars retain their existing layout.
+  In a narrow host such as the VS Code browser, the source pane can shrink to 160 px so the results stay in view. Source toolbar controls wrap when they no longer fit on one row.
   Legend is hidden when the selected content has no Fields tab. Switching views does not hide it for content with Fields.
   Source flyouts flip above their anchor when there is not enough room below. Result previews `source` regions on hover and locates them on row click.
   Result and full-text search show the count between the arrows; the full-text arrows do not select the body.
@@ -42,7 +43,7 @@ not served to the browser.
 - Build command: `npm run build:viewer`, using Node.js 22.24.0 and the existing npm lockfile.
 - Imported on: 2026-12-15.
 - Payload: 230 plain files, including the root licenses.
-- Payload index SHA-256: `cecd097fd329c27f982db9f6c166d04d0357a9c55d258452749559ef0814b94d`.
+- Payload index SHA-256: `d25ddb108230bcad7f031246af612eb78fd330391cde30f94911c5918251da6f`.
 - Index format: UTF-8 entries sorted by relative POSIX path, each containing the path, NUL, lowercase file SHA-256 and LF. Only served payload files are included, not this README or Go source.
 
 This local preview includes the header-free shell, pointer-transparent temporary
