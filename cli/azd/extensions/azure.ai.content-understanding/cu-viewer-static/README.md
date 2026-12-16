@@ -8,11 +8,12 @@ not served to the browser.
 ## Current source
 
 - Repository: cu-viewer.
-- Source: `19ca404eb7c9687925127452038e219dcb336623` on `feature/cu-analyze-view`.
+- Source: `18a6dbdd50e5aa82cd4f748b1006c4768c41543a` on `feature/cu-analyze-view`.
 - Included changes: Batch sessions have a collapsible, compact Files list with file-type icons using the ZIP contents palette, name and directory search, match counts, and a Reused badge for previously saved results. The Viewer loads one document and result at a time. Single-document sessions keep their previous layout.
   Filenames use regular weight, including the selected file. Both Files layouts hide the scrollbar and show a page-down button when more files are below. The expanded button spans the file rows. The collapsed rail keeps the file icons clickable, with full filenames on hover and a Theme popup at the bottom.
   In an interactive batch or an on-demand session, Viewer previews the selected pending PDF or supported image locally before showing the analyzer choice. If the preview is unavailable, the user can still choose an analyzer. Previewing and switching files do not submit analysis; choose Analyze file to analyze that file.
   Empty on-demand sessions accept local files through the picker or drag and drop, then offer a full JSON download for each completed analysis. A completed file's More actions button and context menu open the same compact Change analyzer menu beside the row. The previous result stays available until a replacement succeeds.
+  The empty workspace uses 14 px Segoe UI text, primary actions use the Fields selection palette, and the Files footer shares the 44 px height, surface, and divider of the source toolbar in light and dark themes.
   A confirmed first failure keeps the staged file and analyzer card for an explicit retry. If the result is uncertain, Check analysis status can continue polling the original operation without resubmitting.
   A disconnected local session shows a short notice above the main workspace instead of in the Files list.
   New files do not inherit an analyzer from a previous file. Viewer does not infer a choice from document content or submit separate OCR. The analyzer picker and Change analyzer both support local, case-insensitive ID search and keyboard selection. Clear Include custom analyzers to show only prebuilt IDs in either picker without changing the current selection. Selecting an analyzer does not submit analysis, and keyboard focus changes only the existing border.
@@ -24,7 +25,7 @@ not served to the browser.
   Inline LaTeX in prose and table cells renders as MathML in the bundled Markdown worker. Copying a formula keeps single-line LaTeX in plain text and complete MathML in rich text. Ordinary dollar amounts, escaped dollars, and code remain literal.
   Markdown can show soft line breaks and remembers the preference across Viewer sessions and extension reinstallations. Hover and text selection highlight the corresponding source words without moving the source; the locator pins both sides and only moves the source when needed. Search follows the active match without changing source zoom and expands only the disclosures hiding that match.
   With the Markdown tab open, hovering the document preview marks the source region and highlights the matching Markdown. The Show line breaks setting selects paragraph or OCR line highlighting in both panes. The current Markdown page scrolls only when its match is outside the visible area; the source, pages, tabs, and pinned selections do not change. Dark mode retains the purple hover palette with stronger contrast.
-  The Theme icon opens the same menu at the bottom left of the source area or the Files footer. The current choice is checked and appears in the icon tooltip. The setting is not repeated in Source settings or per file. Dark mode uses muted field, preview, and legend fills and a light violet selection bar on the selected field name. Light mode and rendered document colors are unchanged.
+  The Theme icon opens the same menu at the bottom left of the source area or the Files footer. The current choice is checked and appears in the icon tooltip. The setting is not repeated in Source settings or per file. Dark mode uses muted field, preview, and legend fills and a light violet selection bar on the selected field name. Light mode field highlights and rendered document colors are unchanged.
   When the Markdown locator is visible, Tab from the content viewport focuses it before links and disclosures without scrolling. Enter or Space activates it.
   Result JSON locates descendant source groups and section/style spans within the selected content. Their locators keep the current page when it has a match, or jump to the first previewable page with highlights. A locator scrolls an offscreen match into view without changing zoom or moving a visible match. Selections persist during manual paging. For a pinned span, the `Continues on page N` button uses a solid purple background with white text and arrow. It stays at the lower right of the PDF viewport through zoom and pan, and jumps to the next highlighted page without clearing the selection.
   The `sections` and `styles` array locators highlight matching words once. Only the `sections` array draws an independent padded dashed frame per entry. The `styles` array and individual style locators do not draw enclosing frames.
@@ -39,9 +40,9 @@ not served to the browser.
   Result and full-text search show the count between the arrows; the full-text arrows do not select the body.
 - Frontend package version: `0.0.0` (local preview source, not a published npm dependency).
 - Build command: `npm run build:viewer`, using Node.js 22.24.0 and the existing npm lockfile.
-- Imported on: 2026-12-14.
+- Imported on: 2026-12-16.
 - Payload: 229 plain files, including the root licenses.
-- Payload index SHA-256: `0daef13160bce531328df950d48600b96a5ed91c68c9a4c17b49806f888a792e`.
+- Payload index SHA-256: `4d8274050ff2a69835d42339e0a248070d658b599158a0ecae835a0c5ce536f5`.
 - Index format: UTF-8 entries sorted by relative POSIX path, each containing the path, NUL, lowercase file SHA-256 and LF. Only served payload files are included, not this README or Go source.
 
 This local preview includes the header-free shell, pointer-transparent temporary
