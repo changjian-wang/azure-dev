@@ -503,8 +503,8 @@ must be selected again. The initial setting follows CLI configuration.
 Passing `--api-version` explicitly locks the setting. Each submitted
 operation, including status checks, continues to use its original version.
 In **Files**, enable **Show API version** to see the version recorded by each
-result. The column is hidden by default, and missing versions are shown as
-an em dash.
+result below its file name, without widening the sidebar. Versions are
+hidden by default, and missing versions are shown as an em dash.
 Viewer doesn't infer an analyzer from the document or a previous file and
 doesn't submit a separate OCR request before analysis.
 

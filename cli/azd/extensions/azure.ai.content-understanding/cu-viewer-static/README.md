@@ -8,17 +8,18 @@ not served to the browser.
 ## Current source
 
 - Repository: cu-viewer.
-- Source: `18a6dbdd50e5aa82cd4f748b1006c4768c41543a` on `feature/cu-analyze-view`.
+- Source: `0fddce6213bfc53f439be7dacabfb0564dd3408f` on `feature/cu-analyze-view`.
 - Included changes: Batch sessions have a collapsible, compact Files list with file-type icons using the ZIP contents palette, name and directory search, match counts, and a Reused badge for previously saved results. The Viewer loads one document and result at a time. Single-document sessions keep their previous layout.
   Filenames use regular weight, including the selected file. Both Files layouts hide the scrollbar and show a page-down button when more files are below. The expanded button spans the file rows. The collapsed rail keeps the file icons clickable, with full filenames on hover and a Theme popup at the bottom.
   In an interactive batch or an on-demand session, Viewer previews the selected pending PDF or supported image locally before showing the analyzer choice. If the preview is unavailable, the user can still choose an analyzer. Previewing and switching files do not submit analysis; choose Analyze file to analyze that file.
   Empty on-demand sessions accept local files through the picker or drag and drop, then offer a full JSON download for each completed analysis. A completed file's More actions button and context menu open the same compact Change analyzer menu beside the row. The previous result stays available until a replacement succeeds.
   The empty workspace uses 14 px Segoe UI text, primary actions use the Fields selection palette, and the Files footer shares the 44 px height, surface, and divider of the source toolbar in light and dark themes.
+  Pending files show their status in Files without duplicating it in the analysis card. API version and Analyzer labels use regular weight; text buttons on the empty and analysis screens use 5 px vertical and 12 px horizontal padding.
   A confirmed first failure keeps the staged file and analyzer card for an explicit retry. If the result is uncertain, Check analysis status can continue polling the original operation without resubmitting.
   A disconnected local session shows a short notice above the main workspace instead of in the Files list.
   New files do not inherit an analyzer from a previous file. Viewer does not infer a choice from document content or submit separate OCR. The analyzer picker and Change analyzer both support local, case-insensitive ID search and keyboard selection. Clear Include custom analyzers to show only prebuilt IDs in either picker without changing the current selection. Selecting an analyzer does not submit analysis, and keyboard focus changes only the existing border.
   The Viewer reads `2027-01-01` document results without dropping support for earlier versions.
-  The API version selector loads the matching analyzer catalog and pins the version on submission. An explicit CLI version is locked. The optional Files column shows the version recorded by each result, without changing old results.
+  The API version selector loads the matching analyzer catalog and pins the version on submission. An explicit CLI version is locked. Files can show each result's recorded version below the file name, without widening the sidebar or changing old results.
   The `contents` button opens a keyboard-accessible file tree with names, icons, and original zero-based indices. Folder groups are not selectable; the active or hovered entry's full path appears below the tree.
   When the selected content has no source preview, its Markdown appears under an orange-on-dark-gray `Source preview unavailable. Showing Markdown.` banner, without the source toolbar or a duplicate Markdown tab. If no Markdown was returned, the banner only reports that the source preview is unavailable. For ZIP sessions the Viewer loads only the preview URL matching the selected content path, when present.
   Markdown retains safe table captions and wraps ordinary tables to the pane width. Tables that do not fit remain horizontally scrollable.
@@ -42,7 +43,7 @@ not served to the browser.
 - Build command: `npm run build:viewer`, using Node.js 22.24.0 and the existing npm lockfile.
 - Imported on: 2026-12-16.
 - Payload: 229 plain files, including the root licenses.
-- Payload index SHA-256: `4d8274050ff2a69835d42339e0a248070d658b599158a0ecae835a0c5ce536f5`.
+- Payload index SHA-256: `45d0d28b004433ea4ed0ac12ba6b3e31bf9306071e9d8f974c25b362ae7e1f10`.
 - Index format: UTF-8 entries sorted by relative POSIX path, each containing the path, NUL, lowercase file SHA-256 and LF. Only served payload files are included, not this README or Go source.
 
 This local preview includes the header-free shell, pointer-transparent temporary
