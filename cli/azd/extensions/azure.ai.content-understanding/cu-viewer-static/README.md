@@ -8,7 +8,7 @@ not served to the browser.
 ## Current source
 
 - Repository: cu-viewer.
-- Source: `0fddce6213bfc53f439be7dacabfb0564dd3408f` on `feature/cu-analyze-view`.
+- Source: `64c95d2cef62ded64199f46e659b451dea53b263` on `feature/cu-analyze-view`.
 - Included changes: Batch sessions have a collapsible, compact Files list with file-type icons using the ZIP contents palette, name and directory search, match counts, and a Reused badge for previously saved results. The Viewer loads one document and result at a time. Single-document sessions keep their previous layout.
   Filenames use regular weight, including the selected file. Both Files layouts hide the scrollbar and show a page-down button when more files are below. The expanded button spans the file rows. The collapsed rail keeps the file icons clickable, with full filenames on hover and a Theme popup at the bottom.
   In an interactive batch or an on-demand session, Viewer previews the selected pending PDF or supported image locally before showing the analyzer choice. If the preview is unavailable, the user can still choose an analyzer. Previewing and switching files do not submit analysis; choose Analyze file to analyze that file.
@@ -16,6 +16,7 @@ not served to the browser.
   The empty workspace uses 14 px Segoe UI text, primary actions use the Fields selection palette, and the Files footer shares the 44 px height, surface, and divider of the source toolbar in light and dark themes.
   Pending files show their status in Files without duplicating it in the analysis card. API version and Analyzer labels use regular weight; text buttons on the empty and analysis screens use 5 px vertical and 12 px horizontal padding.
   A confirmed first failure keeps the staged file and analyzer card for an explicit retry. If the result is uncertain, Check analysis status can continue polling the original operation without resubmitting.
+  Keyboard focus stays with file intake while files are added and returns to a file-list control before the analysis form changes. Enter on a pane divider restores its default width.
   A disconnected local session shows a short notice above the main workspace instead of in the Files list.
   New files do not inherit an analyzer from a previous file. Viewer does not infer a choice from document content or submit separate OCR. The analyzer picker and Change analyzer both support local, case-insensitive ID search and keyboard selection. Clear Include custom analyzers to show only prebuilt IDs in either picker without changing the current selection. Selecting an analyzer does not submit analysis, and keyboard focus changes only the existing border.
   The Viewer reads `2027-01-01` document results without dropping support for earlier versions.
@@ -41,9 +42,9 @@ not served to the browser.
   Result and full-text search show the count between the arrows; the full-text arrows do not select the body.
 - Frontend package version: `0.0.0` (local preview source, not a published npm dependency).
 - Build command: `npm run build:viewer`, using Node.js 22.24.0 and the existing npm lockfile.
-- Imported on: 2026-12-16.
+- Imported on: 2026-12-22.
 - Payload: 229 plain files, including the root licenses.
-- Payload index SHA-256: `45d0d28b004433ea4ed0ac12ba6b3e31bf9306071e9d8f974c25b362ae7e1f10`.
+- Payload index SHA-256: `fe20c47cf8433354741072373488a5f686e74bc42fd5efbdebc8ad594577aa3f`.
 - Index format: UTF-8 entries sorted by relative POSIX path, each containing the path, NUL, lowercase file SHA-256 and LF. Only served payload files are included, not this README or Go source.
 
 This local preview includes the header-free shell, pointer-transparent temporary
